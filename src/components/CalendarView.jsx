@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, getDay } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, X, Clock, MapPin } from 'lucide-react';
 import { useLecture } from '../context/LectureContext';
 import LectureForm from './LectureForm';
 
 const CalendarView = ({ onOpenForm, onEdit }) => {
     const [currentDate, setCurrentDate] = useState(new Date());
+    const [selectedMultiDate, setSelectedMultiDate] = useState(null);
 
     const { getLecturesByDate } = useLecture();
 
@@ -25,12 +26,20 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
     const handleDateClick = (date) => {
         const dateStr = format(date, 'yyyy-MM-dd');
         const dayLectures = getLecturesByDate(dateStr);
-        if (dayLectures.length > 0) {
+        if (dayLectures.length === 1) {
             onEdit(dayLectures[0]);
+        } else if (dayLectures.length > 1) {
+            setSelectedMultiDate(date);
         } else {
             onOpenForm(date);
         }
     };
+
+    const modalLectures = selectedMultiDate
+        ? [...getLecturesByDate(format(selectedMultiDate, 'yyyy-MM-dd'))].sort((a, b) =>
+            (a.startTime || '').localeCompare(b.startTime || '')
+        )
+        : [];
 
     const getDayContent = (date) => {
         const dateStr = format(date, 'yyyy-MM-dd');
@@ -112,6 +121,82 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
             >
                 <Plus size={28} />
             </button>
+
+            {/* 같은 날 일정이 2개 이상일 때 선택 모달 */}
+            {selectedMultiDate && (
+                <div
+                    className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-4"
+                    onClick={() => setSelectedMultiDate(null)}
+                >
+                    <div
+                        className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 pb-7 animate-fade-in"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <h3 className="text-lg font-bold text-slate-800">
+                                    {format(selectedMultiDate, 'M월 d일 (E)', { locale: ko })}
+                                </h3>
+                                <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-600">
+                                    {modalLectures.length}건
+                                </span>
+                            </div>
+                            <button
+                                onClick={() => setSelectedMultiDate(null)}
+                                className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
+                            >
+                                <X size={20} />
+                            </button>
+                        </div>
+
+                        <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-0.5">
+                            {modalLectures.map((lecture) => (
+                                <button
+                                    key={lecture.id}
+                                    type="button"
+                                    onClick={() => {
+                                        setSelectedMultiDate(null);
+                                        onEdit(lecture);
+                                    }}
+                                    className="w-full text-left p-3.5 rounded-2xl border border-slate-200 hover:border-indigo-300 hover:bg-indigo-50/40 transition-all active:scale-[0.99]"
+                                >
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                        <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-indigo-100 text-indigo-700">
+                                            {lecture.category || '교육'}
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                                            <Clock size={12} />
+                                            {lecture.startTime} ~ {lecture.endTime}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-1 text-sm font-semibold text-slate-800">
+                                        <MapPin size={14} className="text-slate-400 shrink-0" />
+                                        <span className="truncate">{lecture.location || '-'}</span>
+                                    </div>
+                                    {lecture.content && (
+                                        <p className="mt-1 text-xs text-slate-500 line-clamp-1">
+                                            {lecture.content}
+                                        </p>
+                                    )}
+                                </button>
+                            ))}
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const targetDate = selectedMultiDate;
+                                setSelectedMultiDate(null);
+                                onOpenForm(targetDate);
+                            }}
+                            className="mt-4 w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-800 active:scale-[0.99] transition-all"
+                        >
+                            <Plus size={16} />
+                            이 날짜에 새 일정 추가
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 };
