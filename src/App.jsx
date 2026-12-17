@@ -35,7 +35,7 @@ function App() {
   return (
     <LectureProvider>
       <div className="container min-h-screen max-w-xl mx-auto pb-4 transition-colors">
-        <header className="flex items-center justify-between mb-2 pt-6 px-6">
+        <header className="flex items-center justify-between mb-1 pt-2.5 px-4">
           <div>
             <h1 className="text-lg font-bold text-slate-800 tracking-tight">
               한자이 강습일지

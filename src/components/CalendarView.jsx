@@ -60,7 +60,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
     return (
         <div className="flex flex-col h-full animate-fade-in px-2 relative">
             {/* Header */}
-            <div className="flex items-center justify-between mb-8 pt-4 px-2">
+            <div className="flex items-center justify-between mb-3 pt-1 px-2">
                 <h2 className="text-3xl font-bold text-slate-700 tracking-tight">
                     {format(currentDate, 'yyyy')}년 <span className="text-indigo-600">{format(currentDate, 'M')}월</span>
                 </h2>
@@ -125,14 +125,14 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
             {/* 같은 날 일정이 2개 이상일 때 선택 모달 */}
             {selectedMultiDate && (
                 <div
-                    className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-4"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-3"
                     onClick={() => setSelectedMultiDate(null)}
                 >
                     <div
-                        className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl p-5 pb-7 animate-fade-in"
+                        className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-4 max-h-[80dvh] flex flex-col animate-fade-in"
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between mb-4">
+                        <div className="flex items-center justify-between mb-3 shrink-0">
                             <div className="flex items-center gap-2">
                                 <h3 className="text-lg font-bold text-slate-800">
                                     {format(selectedMultiDate, 'M월 d일 (E)', { locale: ko })}
@@ -149,7 +149,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                             </button>
                         </div>
 
-                        <div className="space-y-2.5 max-h-[55vh] overflow-y-auto pr-0.5">
+                        <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5">
                             {modalLectures.map((lecture) => (
                                 <button
                                     key={lecture.id}
@@ -189,7 +189,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                                 setSelectedMultiDate(null);
                                 onOpenForm(targetDate);
                             }}
-                            className="mt-4 w-full py-3 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-800 active:scale-[0.99] transition-all"
+                            className="mt-3 w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-800 active:scale-[0.99] transition-all shrink-0"
                         >
                             <Plus size={16} />
                             이 날짜에 새 일정 추가
