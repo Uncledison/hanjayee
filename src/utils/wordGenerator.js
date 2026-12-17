@@ -1,5 +1,10 @@
-import { Document, Packer, Paragraph, Table, TableCell, TableRow, WidthType, HeadingLevel, TextRun, AlignmentType, BorderStyle, VerticalAlign } from 'docx';
+import { Document, Packer, Paragraph, Table, TableCell, TableRow, TableLayoutType, WidthType, HeadingLevel, TextRun, AlignmentType, VerticalAlign } from 'docx';
 import { format, parseISO } from 'date-fns';
+
+// A4 세로 본문 폭(9026 twips) 기준 고정 열 너비 (합계 9000 dxa)
+const COL_WIDTHS = [750, 1150, 1750, 1350, 2900, 1100];
+const TOTAL_TABLE_WIDTH = COL_WIDTHS.reduce((sum, w) => sum + w, 0);
+const CELL_MARGINS = { top: 80, bottom: 80, left: 100, right: 100 };
 
 export const generateWordDocument = async (lectures) => {
     if (!lectures || lectures.length === 0) {
@@ -21,17 +26,24 @@ export const generateWordDocument = async (lectures) => {
     const tableRows = [];
 
     // Header Row
+    const headers = ["월", "날짜", "시간", "장소", "참석자", "구분"];
     tableRows.push(
         new TableRow({
             tableHeader: true,
-            children: [
-                new TableCell({ children: [new Paragraph({ text: "월", alignment: AlignmentType.CENTER, bold: true })], width: { size: 10, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-                new TableCell({ children: [new Paragraph({ text: "날짜", alignment: AlignmentType.CENTER, bold: true })], width: { size: 15, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-                new TableCell({ children: [new Paragraph({ text: "시간", alignment: AlignmentType.CENTER, bold: true })], width: { size: 15, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-                new TableCell({ children: [new Paragraph({ text: "장소", alignment: AlignmentType.CENTER, bold: true })], width: { size: 15, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-                new TableCell({ children: [new Paragraph({ text: "참석자", alignment: AlignmentType.CENTER, bold: true })], width: { size: 30, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-                new TableCell({ children: [new Paragraph({ text: "구분", alignment: AlignmentType.CENTER, bold: true })], width: { size: 15, type: WidthType.PERCENTAGE }, shading: { fill: "E0E0E0" }, verticalAlign: VerticalAlign.CENTER }),
-            ],
+            children: headers.map((label, idx) =>
+                new TableCell({
+                    children: [
+                        new Paragraph({
+                            children: [new TextRun({ text: label, bold: true })],
+                            alignment: AlignmentType.CENTER,
+                        }),
+                    ],
+                    width: { size: COL_WIDTHS[idx], type: WidthType.DXA },
+                    margins: CELL_MARGINS,
+                    shading: { fill: "E0E0E0" },
+                    verticalAlign: VerticalAlign.CENTER,
+                })
+            ),
         })
     );
 
@@ -65,26 +77,33 @@ export const generateWordDocument = async (lectures) => {
             // Subsequent cells: verticalMerge: 'continue'
 
             cells.push(new TableCell({
-                children: [new Paragraph({ text: isFirstOfGroup ? month : "", alignment: AlignmentType.CENTER, bold: true })],
+                children: [
+                    new Paragraph({
+                        children: [new TextRun({ text: isFirstOfGroup ? month : "", bold: true })],
+                        alignment: AlignmentType.CENTER,
+                    }),
+                ],
+                width: { size: COL_WIDTHS[0], type: WidthType.DXA },
+                margins: CELL_MARGINS,
                 verticalMerge: isFirstOfGroup ? "restart" : "continue",
                 verticalAlign: VerticalAlign.CENTER,
             }));
 
 
             // 2. Date
-            cells.push(new TableCell({ children: [new Paragraph({ text: dateStr, alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER }));
+            cells.push(new TableCell({ children: [new Paragraph({ text: dateStr, alignment: AlignmentType.CENTER })], width: { size: COL_WIDTHS[1], type: WidthType.DXA }, margins: CELL_MARGINS, verticalAlign: VerticalAlign.CENTER }));
 
             // 3. Time
-            cells.push(new TableCell({ children: [new Paragraph({ text: `${lecture.startTime} ~ ${lecture.endTime}`, alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER }));
+            cells.push(new TableCell({ children: [new Paragraph({ text: `${lecture.startTime} ~ ${lecture.endTime}`, alignment: AlignmentType.CENTER })], width: { size: COL_WIDTHS[2], type: WidthType.DXA }, margins: CELL_MARGINS, verticalAlign: VerticalAlign.CENTER }));
 
             // 4. Location
-            cells.push(new TableCell({ children: [new Paragraph({ text: lecture.location, alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER }));
+            cells.push(new TableCell({ children: [new Paragraph({ text: lecture.location, alignment: AlignmentType.CENTER })], width: { size: COL_WIDTHS[3], type: WidthType.DXA }, margins: CELL_MARGINS, verticalAlign: VerticalAlign.CENTER }));
 
             // 5. Attendees
-            cells.push(new TableCell({ children: [new Paragraph({ text: attendeesString })], verticalAlign: VerticalAlign.CENTER }));
+            cells.push(new TableCell({ children: [new Paragraph({ text: attendeesString })], width: { size: COL_WIDTHS[4], type: WidthType.DXA }, margins: CELL_MARGINS, verticalAlign: VerticalAlign.CENTER }));
 
             // 6. Category
-            cells.push(new TableCell({ children: [new Paragraph({ text: lecture.category || '교육', alignment: AlignmentType.CENTER })], verticalAlign: VerticalAlign.CENTER }));
+            cells.push(new TableCell({ children: [new Paragraph({ text: lecture.category || '교육', alignment: AlignmentType.CENTER })], width: { size: COL_WIDTHS[5], type: WidthType.DXA }, margins: CELL_MARGINS, verticalAlign: VerticalAlign.CENTER }));
 
             tableRows.push(new TableRow({ children: cells }));
         });
@@ -103,7 +122,9 @@ export const generateWordDocument = async (lectures) => {
                     }),
                     new Table({
                         rows: tableRows,
-                        width: { size: 100, type: WidthType.PERCENTAGE },
+                        width: { size: TOTAL_TABLE_WIDTH, type: WidthType.DXA },
+                        columnWidths: COL_WIDTHS,
+                        layout: TableLayoutType.FIXED,
                     }),
                 ],
             },
