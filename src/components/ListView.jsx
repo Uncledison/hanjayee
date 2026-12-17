@@ -1,13 +1,22 @@
-import { useMemo } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { format, parseISO } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { FileDown, MapPin, Users, Clock, Pen, Trash2 } from 'lucide-react';
+import { FileDown, MapPin, Users, Clock, Pen, Trash2, ArrowUp } from 'lucide-react';
 import { useLecture } from '../context/LectureContext';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { downloadHwpxFile } from '../utils/hwpxGenerator';
 
 const ListView = ({ onEdit }) => {
     const { lectures, deleteLecture } = useLecture();
+    const [showScrollTop, setShowScrollTop] = useState(false);
+
+    useEffect(() => {
+        const onScroll = () => {
+            setShowScrollTop(window.scrollY > 240);
+        };
+        window.addEventListener('scroll', onScroll, { passive: true });
+        return () => window.removeEventListener('scroll', onScroll);
+    }, []);
 
     const groupedLectures = useMemo(() => {
         const groups = {};
@@ -151,6 +160,17 @@ const ListView = ({ onEdit }) => {
                     </div>
                 ))}
             </div>
+
+            {showScrollTop && (
+                <button
+                    type="button"
+                    onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                    aria-label="맨 위로"
+                    className="fixed bottom-5 right-5 z-30 w-10 h-10 rounded-full bg-white/90 backdrop-blur-md border border-slate-200 shadow-lg text-slate-600 hover:text-indigo-600 hover:bg-white flex items-center justify-center transition-all active:scale-95"
+                >
+                    <ArrowUp size={18} />
+                </button>
+            )}
         </div>
     );
 };
