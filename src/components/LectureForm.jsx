@@ -34,9 +34,18 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
 
     useEffect(() => {
         if (existingLecture) {
-            setFormData(existingLecture);
-            setIsLocationCustom(existingLecture.location !== DEFAULT_LOCATION);
-            setIsCategoryCustom(!CATEGORIES.includes(existingLecture.category));
+            const customLoc = (existingLecture.location || '') !== DEFAULT_LOCATION;
+            const customCat = !CATEGORIES.includes(existingLecture.category || '');
+            setFormData({
+                ...existingLecture,
+                locationCustom: customLoc ? (existingLecture.location || '') : '',
+                categoryCustom: customCat ? (existingLecture.category || '') : '',
+                attendees: existingLecture.attendees || [],
+                customAttendees: existingLecture.customAttendees || '',
+                content: existingLecture.content || '',
+            });
+            setIsLocationCustom(customLoc);
+            setIsCategoryCustom(customCat);
         } else {
             setFormData(prev => ({ ...prev, date: selectedDate }));
         }
