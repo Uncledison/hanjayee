@@ -142,7 +142,7 @@ export const generateHwpxDocument = async (lectures) => {
     const rowsXml = [];
 
     // Header Row (rowAddr = 0)
-    const headers = ['월', '날짜', '시간', '장소', '참석자', '구분'];
+    const headers = ['월', '날짜', '시간', '장소 / 행사명', '참석자', '구분'];
     rowsXml.push(`<hp:tr>${headers
         .map((label, colIdx) =>
             buildCellXml({

@@ -147,7 +147,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                         <div className="grid grid-cols-1 gap-4">
                             <div>
                                 <label className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1.5 block flex items-center gap-1.5">
-                                    <MapPin size={14} /> 장소
+                                    <MapPin size={14} /> 장소 / 행사명
                                 </label>
                                 {!isLocationCustom ? (
                                     <div className="flex items-center gap-2">
@@ -166,7 +166,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                     <div className="flex gap-2">
                                         <input
                                             type="text"
-                                            placeholder="장소 입력"
+                                            placeholder="장소 또는 행사명 입력"
                                             value={formData.locationCustom}
                                             onChange={e => setFormData({ ...formData, locationCustom: e.target.value })}
                                             autoFocus
