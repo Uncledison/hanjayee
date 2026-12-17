@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, getDay } from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { ChevronLeft, ChevronRight, Plus, X, Clock, MapPin } from 'lucide-react';
@@ -8,8 +8,30 @@ import LectureForm from './LectureForm';
 const CalendarView = ({ onOpenForm, onEdit }) => {
     const [currentDate, setCurrentDate] = useState(new Date());
     const [selectedMultiDate, setSelectedMultiDate] = useState(null);
+    const touchStartRef = useRef({ x: 0, y: 0 });
+    const justSwipedRef = useRef(false);
 
     const { getLecturesByDate } = useLecture();
+
+    const handleTouchStart = (e) => {
+        if (e.touches.length !== 1) return;
+        touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        justSwipedRef.current = false;
+    };
+
+    const handleTouchEnd = (e) => {
+        if (e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+        const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+        if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            justSwipedRef.current = true;
+            if (dx < 0) {
+                setCurrentDate(prev => addMonths(prev, 1));
+            } else {
+                setCurrentDate(prev => subMonths(prev, 1));
+            }
+        }
+    };
 
     const monthStart = startOfMonth(currentDate);
     const monthEnd = endOfMonth(currentDate);
@@ -24,6 +46,10 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
     const paddingDays = Array(startDayOfWeek).fill(null);
 
     const handleDateClick = (date) => {
+        if (justSwipedRef.current) {
+            justSwipedRef.current = false;
+            return;
+        }
         const dateStr = format(date, 'yyyy-MM-dd');
         const dayLectures = getLecturesByDate(dateStr);
         if (dayLectures.length === 1) {
@@ -58,7 +84,11 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
     };
 
     return (
-        <div className="flex flex-col h-full animate-fade-in px-2 relative">
+        <div
+            className="flex flex-col h-full animate-fade-in px-2 relative touch-pan-y"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+        >
             {/* Header */}
             <div className="flex items-center justify-between mb-3 pt-1 px-2">
                 <h2 className="text-3xl font-bold text-slate-700 tracking-tight">
