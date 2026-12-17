@@ -4,6 +4,7 @@ import { ko } from 'date-fns/locale';
 import { FileDown, MapPin, Users, Clock, Tag, Pen, Trash2 } from 'lucide-react';
 import { useLecture } from '../context/LectureContext';
 import { downloadWordFile } from '../utils/wordGenerator';
+import { downloadHwpxFile } from '../utils/hwpxGenerator';
 
 const ListView = ({ onEdit }) => {
     const { lectures, deleteLecture } = useLecture();
@@ -42,12 +43,20 @@ const ListView = ({ onEdit }) => {
         <div className="pb-24 px-1 animate-fade-in relative min-h-full">
             <div className="flex justify-between items-center px-4 mb-4 mt-2">
                 <span className="text-sm text-slate-500 font-medium">총 {lectures.length}건</span>
-                <button
-                    onClick={() => downloadWordFile(lectures)}
-                    className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-green-600/20 font-medium"
-                >
-                    <FileDown size={14} /> 워드 출력
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={() => downloadHwpxFile(lectures)}
+                        className="text-sm bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-600/20 font-medium"
+                    >
+                        <FileDown size={14} /> 한글 출력
+                    </button>
+                    <button
+                        onClick={() => downloadWordFile(lectures)}
+                        className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-green-600/20 font-medium"
+                    >
+                        <FileDown size={14} /> 워드 출력
+                    </button>
+                </div>
             </div>
 
             <div className="space-y-8">
