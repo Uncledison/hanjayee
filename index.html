@@ -16,12 +16,60 @@
 
     <!-- 4. 테마 컬러 -->
     <meta name="theme-color" content="#ffffff" />
+
+    <!-- 5. 빈 화면 방지: 앱이 뜨기 전 로딩 실패를 감지해 1회 자동 새로고침, 그래도 안 되면 안내 표시.
+         새 배포 직후에는 이전 JS 파일이 404가 될 수 있다. 번들보다 먼저 실행되어야 한다. -->
+    <script>
+      (function () {
+        var KEY = 'boot-reload-at';
+        var RETRY_GAP = 30000;
+
+        function booting() {
+          return !document.getElementById('root') || !!document.getElementById('boot');
+        }
+        function showRetry() {
+          var boot = document.getElementById('boot');
+          if (!boot) return;
+          document.getElementById('boot-text').textContent = '화면을 불러오지 못했습니다.';
+          document.getElementById('boot-retry').style.display = 'inline-block';
+        }
+        function whenReady(fn) {
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn);
+          else fn();
+        }
+
+        window.addEventListener('error', function (e) {
+          if (!booting()) return;
+          var tag = e.target && e.target.tagName;
+          var isAsset = tag === 'SCRIPT' || (tag === 'LINK' && e.target.rel === 'stylesheet');
+          if (tag && !isAsset) return; // 아이콘 등은 무시
+          if (isAsset) {
+            try {
+              var last = Number(sessionStorage.getItem(KEY)) || 0;
+              if (Date.now() - last > RETRY_GAP) {
+                sessionStorage.setItem(KEY, String(Date.now()));
+                location.reload();
+                return;
+              }
+            } catch (_) { /* 저장소를 못 쓰면 무한 새로고침을 막기 위해 안내만 표시 */ }
+          }
+          whenReady(showRetry);
+        }, true);
+
+        setTimeout(showRetry, 15000);
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot" style="padding: 40vh 16px 0; text-align: center; color: #64748b; font-family: sans-serif">
+        <p id="boot-text">불러오는 중...</p>
+        <button id="boot-retry" type="button" onclick="location.reload()" style="display: none; margin-top: 16px; padding: 10px 20px; border: 0; border-radius: 12px; background: #4f46e5; color: #fff; font-size: 15px">다시 불러오기</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
 
-    <!-- 5. 서비스 워커 등록 (PWA 설치 필수 조건) -->
+    <!-- 6. 서비스 워커 등록 (PWA 설치 필수 조건) -->
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {

@@ -1,6 +1,6 @@
-const CACHE_NAME = 'lecture-scheduler-v2';
+const CACHE_NAME = 'lecture-scheduler-v3';
 
-// 오프라인 대비 정적 아이콘/매니페스트만 캐시 (index.html은 항상 네트워크 우선)
+// 오프라인 대비 정적 아이콘/매니페스트만 캐시 (HTML/JS/CSS는 브라우저가 직접 처리)
 const urlsToCache = [
   '/site.webmanifest',
   '/web-app-manifest-192x192.png',
@@ -35,19 +35,14 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
-  // HTML 문서(네비게이션)는 항상 최신 네트워크 우선 → 구버전 JS 해시 참조 방지
-  if (event.request.mode === 'navigate' || event.request.destination === 'document') {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match('/index.html'))
-    );
-    return;
-  }
+  // 미리 캐시한 정적 파일만 오프라인 대비로 처리한다.
+  // HTML/JS/CSS와 API 요청에 개입하면 실패 시 빈 응답이 되어 빈 화면의 원인이 된다.
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || !urlsToCache.includes(url.pathname)) return;
 
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        return response;
-      })
-      .catch(() => caches.match(event.request))
+    fetch(event.request).catch(async () =>
+      (await caches.match(event.request)) || Response.error()
+    )
   );
 });
