@@ -542,9 +542,11 @@ export const generateHwpxDocument = async (lectures) => {
     const totalRows = rowAddr;
     const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
 
+    // 주의: 'tagetApplication'은 오타가 아니다. 한컴오피스가 실제로 쓰는 속성명이며,
+    // 'targetApplication'으로 바로잡으면 한글이 파일을 열다가 그대로 종료된다.
     const versionXml =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" targetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="13, 0, 0, 1408 WIN32LEWindows_10"/>';
+        '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="12, 0, 0, 535 WIN32LEWindows_10"/>';
 
     const containerXml =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
