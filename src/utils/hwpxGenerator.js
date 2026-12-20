@@ -3,7 +3,52 @@ import { format, parseISO } from 'date-fns';
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
 const TOTAL_WIDTH = COL_WIDTHS.reduce((sum, w) => sum + w, 0);
-const ROW_HEIGHT = 1400;
+const LINE_HEIGHT = 1600; // 10pt × 줄간격 160%
+const ROW_PADDING_Y = 150;
+const MIN_ROW_HEIGHT = 2000;
+const CELL_MARGIN_X = 283;
+const CELL_MARGIN_Y = 141;
+
+const charOffsetWidth = (ch) => {
+    if (ch === ' ') return 350;
+    const code = ch.codePointAt(0);
+    const isWide =
+        (code >= 0x1100 && code <= 0x11ff) || // 한글 자모
+        (code >= 0x2e80 && code <= 0xd7ff) || // CJK · 한글 음절
+        (code >= 0xf900 && code <= 0xfaff) ||
+        (code >= 0xff00 && code <= 0xff60);
+    return isWide ? 1000 : 560;
+};
+
+// 셀 안에서 줄바꿈되었을 때의 줄 시작 위치(UTF-16 인덱스)를 보수적으로 계산한다.
+const getLineStarts = (text, width) => {
+    const innerWidth = Math.max(1, width - CELL_MARGIN_X * 2);
+    const s = String(text ?? '');
+    if (!s) return [0];
+    const starts = [0];
+    let lineWidth = 0;
+    let offset = 0;
+    for (const ch of s) {
+        const w = charOffsetWidth(ch);
+        if (lineWidth + w > innerWidth && lineWidth > 0) {
+            starts.push(offset);
+            lineWidth = 0;
+        }
+        lineWidth += w;
+        offset += ch.length;
+    }
+    return starts;
+};
+
+const countWrappedLines = (text, width) => getLineStarts(text, width).length;
+
+const calcRowHeight = (texts, widths) => {
+    const maxLines = Math.max(
+        1,
+        ...texts.map((text, i) => countWrappedLines(text, widths[i]))
+    );
+    return Math.max(MIN_ROW_HEIGHT, maxLines * LINE_HEIGHT + CELL_MARGIN_Y * 2 + ROW_PADDING_Y);
+};
 
 const escapeXml = (str) =>
     String(str ?? '')
@@ -107,21 +152,237 @@ const createZipBlob = (entries) => {
     });
 };
 
-const buildCellXml = ({ pId, text, colAddr, rowAddr, rowSpan = 1, width, height = ROW_HEIGHT, isHeader = false, bold = false, alignCenter = true }) => {
+// ---------------------------------------------------------------------------
+// HWPX(OWPML) 네임스페이스 — 한컴오피스 2024가 생성하는 헤더/섹션과 동일한 선언
+// ---------------------------------------------------------------------------
+const HWPX_NS =
+    'xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" ' +
+    'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" ' +
+    'xmlns:hp10="http://www.hancom.co.kr/hwpml/2016/paragraph" ' +
+    'xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" ' +
+    'xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" ' +
+    'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" ' +
+    'xmlns:hhs="http://www.hancom.co.kr/hwpml/2011/history" ' +
+    'xmlns:hm="http://www.hancom.co.kr/hwpml/2011/master-page" ' +
+    'xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf" ' +
+    'xmlns:dc="http://purl.org/dc/elements/1.1/" ' +
+    'xmlns:opf="http://www.idpf.org/2007/opf/" ' +
+    'xmlns:ooxmlchart="http://www.hancom.co.kr/hwpml/2016/ooxmlchart" ' +
+    'xmlns:hwpunitchar="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar" ' +
+    'xmlns:epub="http://www.idpf.org/2007/ops" ' +
+    'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0"';
+
+const FONT_FACES = ['HANGUL', 'LATIN', 'HANJA', 'JAPANESE', 'OTHER', 'SYMBOL', 'USER'];
+
+const buildFontfacesXml = () => {
+    const fontXml =
+        '<hh:font id="0" face="맑은 고딕" type="TTF" isEmbedded="0">' +
+        '<hh:typeInfo familyType="FCAT_GOTHIC" weight="6" proportion="4" contrast="0" strokeVariation="1" armStyle="1" letterform="1" midline="1" xHeight="1"/>' +
+        '</hh:font>';
+    return (
+        `<hh:fontfaces itemCnt="${FONT_FACES.length}">` +
+        FONT_FACES.map((lang) => `<hh:fontface lang="${lang}" fontCnt="1">${fontXml}</hh:fontface>`).join('') +
+        '</hh:fontfaces>'
+    );
+};
+
+const buildBorderFillXml = (id, { line = 'NONE', width = '0.1 mm', fill = null } = {}) => {
+    const side = `<hh:leftBorder type="${line}" width="${width}" color="#000000"/>` +
+        `<hh:rightBorder type="${line}" width="${width}" color="#000000"/>` +
+        `<hh:topBorder type="${line}" width="${width}" color="#000000"/>` +
+        `<hh:bottomBorder type="${line}" width="${width}" color="#000000"/>` +
+        `<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>`;
+    const fillXml = fill
+        ? `<hc:fillBrush><hc:winBrush faceColor="${fill}" hatchColor="#999999" alpha="0"/></hc:fillBrush>`
+        : '';
+    return (
+        `<hh:borderFill id="${id}" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">` +
+        `<hh:slash type="NONE" Crooked="0" isCounter="0"/>` +
+        `<hh:backSlash type="NONE" Crooked="0" isCounter="0"/>` +
+        side +
+        fillXml +
+        '</hh:borderFill>'
+    );
+};
+
+const buildBorderFillsXml = () => {
+    const fills = [
+        // id 1: 페이지 테두리(없음)
+        buildBorderFillXml(1, { line: 'NONE', width: '0.1 mm' }),
+        // id 2: 글자/문단 테두리(없음) + 배경 없음
+        buildBorderFillXml(2, { line: 'NONE', width: '0.1 mm', fill: 'none' }),
+        // id 3: 표 본문 셀 테두리(실선)
+        buildBorderFillXml(3, { line: 'SOLID', width: '0.12 mm' }),
+        // id 4: 표 머리글 셀 테두리(실선) + 회색 배경
+        buildBorderFillXml(4, { line: 'SOLID', width: '0.12 mm', fill: '#E0E0E0' }),
+    ];
+    return `<hh:borderFills itemCnt="${fills.length}">${fills.join('')}</hh:borderFills>`;
+};
+
+const buildCharPrXml = (id, { height = 1000, bold = false } = {}) => (
+    `<hh:charPr id="${id}" height="${height}" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">` +
+    '<hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
+    '<hh:ratio hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>' +
+    '<hh:spacing hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
+    '<hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>' +
+    '<hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
+    (bold ? '<hh:bold/>' : '') +
+    '<hh:underline type="NONE" shape="SOLID" color="#000000"/>' +
+    '<hh:strikeout shape="NONE" color="#000000"/>' +
+    '<hh:outline type="NONE"/>' +
+    '<hh:shadow type="NONE" color="#C0C0C0" offsetX="10" offsetY="10"/>' +
+    '</hh:charPr>'
+);
+
+const buildCharPropertiesXml = () => {
+    const props = [
+        buildCharPrXml(0, { height: 1000, bold: false }),
+        buildCharPrXml(1, { height: 1000, bold: true }),
+        buildCharPrXml(2, { height: 1600, bold: true }),
+    ];
+    return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
+};
+
+const buildParaPrXml = (id, horizontal) => (
+    `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0" textDir="LTR">` +
+    `<hh:align horizontal="${horizontal}" vertical="BASELINE"/>` +
+    '<hh:heading type="NONE" idRef="0" level="0"/>' +
+    '<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>' +
+    '<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>' +
+    '<hp:switch>' +
+    '<hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">' +
+    '<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin>' +
+    '<hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>' +
+    '</hp:case>' +
+    '<hp:default>' +
+    '<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin>' +
+    '<hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>' +
+    '</hp:default>' +
+    '</hp:switch>' +
+    '<hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>' +
+    '</hh:paraPr>'
+);
+
+const buildParaPropertiesXml = () => (
+    `<hh:paraProperties itemCnt="2">` +
+    buildParaPrXml(0, 'LEFT') +
+    buildParaPrXml(1, 'CENTER') +
+    '</hh:paraProperties>'
+);
+
+const TAB_PROPERTIES_XML =
+    '<hh:tabProperties itemCnt="3">' +
+    '<hh:tabPr id="0" autoTabLeft="0" autoTabRight="0"/>' +
+    '<hh:tabPr id="1" autoTabLeft="1" autoTabRight="0"/>' +
+    '<hh:tabPr id="2" autoTabLeft="0" autoTabRight="1"/>' +
+    '</hh:tabProperties>';
+
+const NUMBERINGS_XML =
+    '<hh:numberings itemCnt="1">' +
+    '<hh:numbering id="1" start="0">' +
+    '<hh:paraHead start="1" level="1" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">^1.</hh:paraHead>' +
+    '<hh:paraHead start="1" level="2" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">^2.</hh:paraHead>' +
+    '<hh:paraHead start="1" level="3" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">^3)</hh:paraHead>' +
+    '<hh:paraHead start="1" level="4" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">^4)</hh:paraHead>' +
+    '<hh:paraHead start="1" level="5" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="DIGIT" charPrIDRef="4294967295" checkable="0">(^5)</hh:paraHead>' +
+    '<hh:paraHead start="1" level="6" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="0">(^6)</hh:paraHead>' +
+    '<hh:paraHead start="1" level="7" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="CIRCLED_DIGIT" charPrIDRef="4294967295" checkable="1">^7</hh:paraHead>' +
+    '<hh:paraHead start="1" level="8" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="CIRCLED_HANGUL_SYLLABLE" charPrIDRef="4294967295" checkable="1">^8</hh:paraHead>' +
+    '<hh:paraHead start="1" level="9" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="HANGUL_JAMO" charPrIDRef="4294967295" checkable="0"/>' +
+    '<hh:paraHead start="1" level="10" align="LEFT" useInstWidth="1" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="ROMAN_SMALL" charPrIDRef="4294967295" checkable="1"/>' +
+    '</hh:numbering>' +
+    '</hh:numberings>';
+
+const STYLES_XML =
+    '<hh:styles itemCnt="1">' +
+    '<hh:style id="0" type="PARA" name="바탕글" engName="Normal" paraPrIDRef="0" charPrIDRef="0" nextStyleIDRef="0" langID="1042" lockForm="0"/>' +
+    '</hh:styles>';
+
+const buildHeaderXml = () => (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    `<hh:head ${HWPX_NS} version="1.5" secCnt="1">` +
+    '<hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>' +
+    '<hh:refList>' +
+    buildFontfacesXml() +
+    buildBorderFillsXml() +
+    buildCharPropertiesXml() +
+    TAB_PROPERTIES_XML +
+    NUMBERINGS_XML +
+    buildParaPropertiesXml() +
+    STYLES_XML +
+    '</hh:refList>' +
+    '<hh:compatibleDocument targetProgram="HWP201X"><hh:layoutCompatibility/></hh:compatibleDocument>' +
+    '<hh:docOption><hh:linkinfo path="" pageInherit="0" footnoteInherit="0"/></hh:docOption>' +
+    '<hh:metaTag>{"name":""}</hh:metaTag>' +
+    '<hh:trackchageConfig flags="56"/>' +
+    '</hh:head>'
+);
+
+const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WIDTH, lineStarts = null } = {}) => {
+    const spacing = Math.round(vertsize * 0.6);
+    if (!lineStarts || lineStarts.length === 0) {
+        return `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="${vertsize}" textheight="${vertsize}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/></hp:linesegarray>`;
+    }
+    const lineHeight = Math.round(vertsize * 1.6);
+    const segs = lineStarts
+        .map(
+            (textpos, i) =>
+                `<hp:lineseg textpos="${textpos}" vertpos="${i * lineHeight}" vertsize="${vertsize}" textheight="${vertsize}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/>`
+        )
+        .join('');
+    return `<hp:linesegarray>${segs}</hp:linesegarray>`;
+};
+
+const buildCellXml = ({ pId, text, colAddr, rowAddr, rowSpan = 1, width, height, isHeader = false, bold = false, alignCenter = true }) => {
     const borderFillIDRef = isHeader ? 4 : 3;
     const paraPrIDRef = alignCenter ? 1 : 0;
     const charPrIDRef = bold || isHeader ? 1 : 0;
+    const textXml = text === '' ? '<hp:t/>' : `<hp:t>${escapeXml(text)}</hp:t>`;
+    const innerWidth = Math.max(0, width - CELL_MARGIN_X * 2);
+    const lineStarts = getLineStarts(text, width);
 
     return `<hp:tc name="" header="${isHeader ? 1 : 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
   <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
-    <hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0"><hp:run charPrIDRef="${charPrIDRef}"><hp:t>${escapeXml(text)}</hp:t></hp:run></hp:p>
+    <hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
+      <hp:run charPrIDRef="${charPrIDRef}">${textXml}</hp:run>
+      ${buildLinesegXml({ horzsize: innerWidth, lineStarts })}
+    </hp:p>
   </hp:subList>
   <hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>
   <hp:cellSpan colSpan="1" rowSpan="${rowSpan}"/>
   <hp:cellSz width="${width}" height="${height}"/>
-  <hp:cellMargin left="283" right="283" top="141" bottom="141"/>
+  <hp:cellMargin left="${CELL_MARGIN_X}" right="${CELL_MARGIN_X}" top="${CELL_MARGIN_Y}" bottom="${CELL_MARGIN_Y}"/>
 </hp:tc>`;
 };
+
+const buildSecPrXml = () => (
+    '<hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" tabStopVal="4000" tabStopUnit="HWPUNIT" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">' +
+    '<hp:grid lineGrid="0" charGrid="0" wonggojiFormat="0"/>' +
+    '<hp:startNum pageStartsOn="BOTH" page="0" pic="0" tbl="0" equation="0"/>' +
+    '<hp:visibility hideFirstHeader="0" hideFirstFooter="0" hideFirstMasterPage="0" border="SHOW_ALL" fill="SHOW_ALL" hideFirstPageNum="0" hideFirstEmptyLine="0" showLineNumber="0"/>' +
+    '<hp:lineNumberShape restartType="0" countBy="0" distance="0" startNumber="0"/>' +
+    '<hp:pagePr landscape="WIDELY" width="59528" height="84186" gutterType="LEFT_ONLY">' +
+    '<hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/>' +
+    '</hp:pagePr>' +
+    '<hp:footNotePr>' +
+    '<hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar=")" supscript="0"/>' +
+    '<hp:noteLine length="-1" type="SOLID" width="0.12 mm" color="#000000"/>' +
+    '<hp:noteSpacing betweenNotes="283" belowLine="567" aboveLine="850"/>' +
+    '<hp:numbering type="CONTINUOUS" newNum="1"/>' +
+    '<hp:placement place="EACH_COLUMN" beneathText="0"/>' +
+    '</hp:footNotePr>' +
+    '<hp:endNotePr>' +
+    '<hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar=")" supscript="0"/>' +
+    '<hp:noteLine length="14692344" type="SOLID" width="0.12 mm" color="#000000"/>' +
+    '<hp:noteSpacing betweenNotes="0" belowLine="567" aboveLine="850"/>' +
+    '<hp:numbering type="CONTINUOUS" newNum="1"/>' +
+    '<hp:placement place="END_OF_DOCUMENT" beneathText="0"/>' +
+    '</hp:endNotePr>' +
+    '<hp:pageBorderFill type="BOTH" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>' +
+    '<hp:pageBorderFill type="EVEN" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>' +
+    '<hp:pageBorderFill type="ODD" borderFillIDRef="1" textBorder="PAPER" headerInside="0" footerInside="0" fillArea="PAPER"><hp:offset left="1417" right="1417" top="1417" bottom="1417"/></hp:pageBorderFill>' +
+    '</hp:secPr>'
+);
 
 export const generateHwpxDocument = async (lectures) => {
     if (!lectures || lectures.length === 0) {
@@ -138,11 +399,15 @@ export const generateHwpxDocument = async (lectures) => {
     });
 
     const title = '2026 대전광역시 무형유산 전수교육 실적보고서';
-    let pId = 2;
+    let pId = 2; // 0: 제목 문단, 1: 표 문단
     const rowsXml = [];
+    const previewLines = [];
+    const rowHeights = [];
 
     // Header Row (rowAddr = 0)
     const headers = ['월', '날짜', '시간', '장소 / 행사명', '참석자', '구분'];
+    const headerHeight = calcRowHeight(headers, COL_WIDTHS);
+    previewLines.push(headers.join('\t'));
     rowsXml.push(`<hp:tr>${headers
         .map((label, colIdx) =>
             buildCellXml({
@@ -151,19 +416,22 @@ export const generateHwpxDocument = async (lectures) => {
                 colAddr: colIdx,
                 rowAddr: 0,
                 width: COL_WIDTHS[colIdx],
+                height: headerHeight,
                 isHeader: true,
                 bold: true,
             })
         )
         .join('')}</hp:tr>`);
+    rowHeights.push(headerHeight);
 
     // Body Rows
     let rowAddr = 1;
     Object.keys(groupedByMonth).forEach((month) => {
         const monthLectures = groupedByMonth[month];
-        monthLectures.forEach((lecture, idx) => {
-            const isFirst = idx === 0;
+        const plans = monthLectures.map((lecture) => {
             const dateStr = format(parseISO(lecture.date), 'MM-dd');
+            const timeStr = `${lecture.startTime} ~ ${lecture.endTime}`;
+            const locationStr = lecture.location || '';
             const attendeesList = [...(lecture.attendees || [])];
             if (lecture.customAttendees) {
                 attendeesList.push(
@@ -174,7 +442,19 @@ export const generateHwpxDocument = async (lectures) => {
                 );
             }
             const attendeesString = attendeesList.join(', ');
+            const categoryStr = lecture.category || '교육';
+            const height = calcRowHeight(
+                [dateStr, timeStr, locationStr, attendeesString, categoryStr],
+                COL_WIDTHS.slice(1)
+            );
+            return { dateStr, timeStr, locationStr, attendeesString, categoryStr, height };
+        });
+        const monthHeight = plans.reduce((sum, plan) => sum + plan.height, 0);
+
+        plans.forEach((plan, idx) => {
+            const isFirst = idx === 0;
             const cells = [];
+            const rowTexts = [];
 
             if (isFirst) {
                 cells.push(
@@ -185,58 +465,74 @@ export const generateHwpxDocument = async (lectures) => {
                         rowAddr,
                         rowSpan: monthLectures.length,
                         width: COL_WIDTHS[0],
-                        height: ROW_HEIGHT * monthLectures.length,
+                        height: monthHeight,
                         bold: true,
                     })
                 );
+                rowTexts.push(month);
             }
 
             cells.push(
                 buildCellXml({
                     pId: pId++,
-                    text: dateStr,
+                    text: plan.dateStr,
                     colAddr: 1,
                     rowAddr,
                     width: COL_WIDTHS[1],
+                    height: plan.height,
                 })
             );
             cells.push(
                 buildCellXml({
                     pId: pId++,
-                    text: `${lecture.startTime} ~ ${lecture.endTime}`,
+                    text: plan.timeStr,
                     colAddr: 2,
                     rowAddr,
                     width: COL_WIDTHS[2],
+                    height: plan.height,
                 })
             );
             cells.push(
                 buildCellXml({
                     pId: pId++,
-                    text: lecture.location || '',
+                    text: plan.locationStr,
                     colAddr: 3,
                     rowAddr,
                     width: COL_WIDTHS[3],
+                    height: plan.height,
                 })
             );
             cells.push(
                 buildCellXml({
                     pId: pId++,
-                    text: attendeesString,
+                    text: plan.attendeesString,
                     colAddr: 4,
                     rowAddr,
                     width: COL_WIDTHS[4],
+                    height: plan.height,
                     alignCenter: false,
                 })
             );
             cells.push(
                 buildCellXml({
                     pId: pId++,
-                    text: lecture.category || '교육',
+                    text: plan.categoryStr,
                     colAddr: 5,
                     rowAddr,
                     width: COL_WIDTHS[5],
+                    height: plan.height,
                 })
             );
+
+            rowTexts.push(
+                plan.dateStr,
+                plan.timeStr,
+                plan.locationStr,
+                plan.attendeesString,
+                plan.categoryStr
+            );
+            previewLines.push(rowTexts.join('\t'));
+            rowHeights.push(plan.height);
 
             rowsXml.push(`<hp:tr>${cells.join('')}</hp:tr>`);
             rowAddr++;
@@ -244,142 +540,110 @@ export const generateHwpxDocument = async (lectures) => {
     });
 
     const totalRows = rowAddr;
-    const tableHeight = totalRows * ROW_HEIGHT;
+    const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
 
-    const versionXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" targetApplication="WORDPROCESSOR" major="5" minor="1" micro="0" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="11, 0, 0, 0"/>`;
+    const versionXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" targetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="13, 0, 0, 1408 WIN32LEWindows_10"/>';
 
-    const containerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf">
-  <ocf:rootfiles>
-    <ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>
-  </ocf:rootfiles>
-</ocf:container>`;
+    const containerXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        '<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf">' +
+        '<ocf:rootfiles>' +
+        '<ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>' +
+        '<ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/>' +
+        '<ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/>' +
+        '</ocf:rootfiles>' +
+        '</ocf:container>';
 
-    const manifestXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>`;
+    const manifestXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        '<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>';
 
-    const contentHpf = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="" unique-identifier="" id="">
-  <opf:metadata>
-    <opf:title>${escapeXml(title)}</opf:title>
-    <opf:language>ko</opf:language>
-  </opf:metadata>
-  <opf:manifest>
-    <opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>
-    <opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>
-  </opf:manifest>
-  <opf:spine>
-    <opf:itemref idref="header" linear="yes"/>
-    <opf:itemref idref="section0" linear="yes"/>
-  </opf:spine>
-</opf:package>`;
+    const containerRdf =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+        '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/header.xml"/></rdf:Description>' +
+        '<rdf:Description rdf:about="Contents/header.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#HeaderFile"/></rdf:Description>' +
+        '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/section0.xml"/></rdf:Description>' +
+        '<rdf:Description rdf:about="Contents/section0.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#SectionFile"/></rdf:Description>' +
+        '<rdf:Description rdf:about=""><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#Document"/></rdf:Description>' +
+        '</rdf:RDF>';
 
-    const headerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core" version="1.5" secCnt="1">
-  <hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>
-  <hh:refList>
-    <hh:fontfaces itemCnt="1">
-      <hh:fontface lang="HANGUL" fontCnt="1">
-        <hh:font id="0" face="맑은 고딕" type="TTF" isEmbedded="0"/>
-      </hh:fontface>
-    </hh:fontfaces>
-    <hh:borderFills itemCnt="4">
-      <hh:borderFill id="1" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">
-        <hh:slash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:backSlash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:leftBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:rightBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:topBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/>
-      </hh:borderFill>
-      <hh:borderFill id="2" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">
-        <hh:slash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:backSlash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:leftBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:rightBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:topBorder type="NONE" width="0.1 mm" color="#000000"/>
-        <hh:bottomBorder type="NONE" width="0.1 mm" color="#000000"/>
-      </hh:borderFill>
-      <hh:borderFill id="3" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">
-        <hh:slash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:backSlash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:leftBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:rightBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:topBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:bottomBorder type="SOLID" width="0.12 mm" color="#000000"/>
-      </hh:borderFill>
-      <hh:borderFill id="4" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">
-        <hh:slash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:backSlash type="NONE" Crooked="0" isCounter="0"/>
-        <hh:leftBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:rightBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:topBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hh:bottomBorder type="SOLID" width="0.12 mm" color="#000000"/>
-        <hc:fillBrush>
-          <hc:winBrush faceColor="#E0E0E0" hatchColor="#999999" alpha="0"/>
-        </hc:fillBrush>
-      </hh:borderFill>
-    </hh:borderFills>
-    <hh:charProperties itemCnt="3">
-      <hh:charPr id="0" height="1000" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">
-        <hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>
-      </hh:charPr>
-      <hh:charPr id="1" height="1000" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">
-        <hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>
-        <hh:bold/>
-      </hh:charPr>
-      <hh:charPr id="2" height="1600" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">
-        <hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>
-        <hh:bold/>
-      </hh:charPr>
-    </hh:charProperties>
-    <hh:paraProperties itemCnt="2">
-      <hh:paraPr id="0" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
-        <hh:align horizontal="LEFT" vertical="BASELINE"/>
-        <hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>
-      </hh:paraPr>
-      <hh:paraPr id="1" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0">
-        <hh:align horizontal="CENTER" vertical="BASELINE"/>
-        <hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>
-      </hh:paraPr>
-    </hh:paraProperties>
-  </hh:refList>
-</hh:head>`;
+    const settingsXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        '<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0">' +
+        '<ha:CaretPosition listIDRef="0" paraIDRef="0" pos="16"/>' +
+        '</ha:HWPApplicationSetting>';
 
-    const sectionXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">
-  <hp:p id="0" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
-    <hp:run charPrIDRef="2">
-      <hp:secPr id="" textDirection="HORIZONTAL" spaceColumns="1134" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0">
-        <hp:pagePr landscape="WIDELY" width="59528" height="84186" gutterType="LEFT_ONLY">
-          <hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/>
-        </hp:pagePr>
-      </hp:secPr>
-      <hp:t>${escapeXml(title)}</hp:t>
-    </hp:run>
-  </hp:p>
-  <hp:p id="1" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
-    <hp:run charPrIDRef="0">
-      <hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="6" cellSpacing="0" borderFillIDRef="3" noAdjust="0">
-        <hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>
-        <hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>
-        <hp:outMargin left="0" right="0" top="283" bottom="283"/>
-        <hp:inMargin left="283" right="283" top="141" bottom="141"/>
-        ${rowsXml.join('\n        ')}
-      </hp:tbl>
-    </hp:run>
-  </hp:p>
-</hs:sec>`;
+    const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+    const contentHpf =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        `<opf:package ${HWPX_NS} version="" unique-identifier="" id="">` +
+        '<opf:metadata>' +
+        `<opf:title>${escapeXml(title)}</opf:title>` +
+        '<opf:language>ko</opf:language>' +
+        '<opf:meta name="creator" content="text">hanjayee</opf:meta>' +
+        '<opf:meta name="subject" content="text"/>' +
+        '<opf:meta name="description" content="text"/>' +
+        '<opf:meta name="lastsaveby" content="text">hanjayee</opf:meta>' +
+        `<opf:meta name="CreatedDate" content="text">${nowIso}</opf:meta>` +
+        `<opf:meta name="ModifiedDate" content="text">${nowIso}</opf:meta>` +
+        '<opf:meta name="date" content="text"/>' +
+        '<opf:meta name="keyword" content="text"/>' +
+        '</opf:metadata>' +
+        '<opf:manifest>' +
+        '<opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>' +
+        '<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>' +
+        '<opf:item id="settings" href="settings.xml" media-type="application/xml"/>' +
+        '</opf:manifest>' +
+        '<opf:spine>' +
+        '<opf:itemref idref="header" linear="yes"/>' +
+        '<opf:itemref idref="section0" linear="yes"/>' +
+        '</opf:spine>' +
+        '</opf:package>';
+
+    const headerXml = buildHeaderXml();
+
+    const previewText = `${title}\r\n${previewLines.join('\r\n')}\r\n`;
+
+    const sectionXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        `<hs:sec ${HWPX_NS}>` +
+        // 제목 문단: secPr + colPr + 제목 텍스트
+        '<hp:p id="0" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">' +
+        `<hp:run charPrIDRef="0">${buildSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>` +
+        `<hp:run charPrIDRef="2"><hp:t>${escapeXml(title)}</hp:t></hp:run>` +
+        buildLinesegXml({ vertsize: 1600, baseline: 1360, horzsize: TOTAL_WIDTH }) +
+        '</hp:p>' +
+        // 표 문단
+        '<hp:p id="1" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">' +
+        '<hp:run charPrIDRef="0">' +
+        `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="6" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
+        `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+        '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
+        '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+        `${rowsXml.join('\n        ')}` +
+        '</hp:tbl>' +
+        '<hp:t> </hp:t>' +
+        '</hp:run>' +
+        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        '</hp:p>' +
+        '</hs:sec>';
 
     return createZipBlob([
         { name: 'mimetype', content: 'application/hwp+zip' },
         { name: 'version.xml', content: versionXml },
-        { name: 'META-INF/container.xml', content: containerXml },
-        { name: 'META-INF/manifest.xml', content: manifestXml },
-        { name: 'Contents/content.hpf', content: contentHpf },
         { name: 'Contents/header.xml', content: headerXml },
         { name: 'Contents/section0.xml', content: sectionXml },
+        { name: 'Preview/PrvText.txt', content: previewText },
+        { name: 'settings.xml', content: settingsXml },
+        { name: 'META-INF/container.rdf', content: containerRdf },
+        { name: 'Contents/content.hpf', content: contentHpf },
+        { name: 'META-INF/container.xml', content: containerXml },
+        { name: 'META-INF/manifest.xml', content: manifestXml },
     ]);
 };
 
