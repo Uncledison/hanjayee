@@ -10,20 +10,20 @@ const CELL_MARGIN_X = 283;
 const CELL_MARGIN_Y = 141;
 
 // ---------------------------------------------------------------------------
-// 2부 · 월별 활동 사진대지 규격 (HWPUNIT: 1mm = 283.46)
-//   본문 폭 42520 → 2열 표(칸 21260) · 사진 최대 20000×14000(약 70.6×49.4mm)
+// 2부 · 전수장학생 사진 페이지 규격 (HWPUNIT: 1mm = 283.46)
+//   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄, 한 쪽에 위·아래 2장.
+//   본문 42520×74266 안에 제목·날짜·사진 2장(최대 38000×27000)·캡션이 꼭 들어가는 크기.
 // ---------------------------------------------------------------------------
-const PHOTO_COL_WIDTH = TOTAL_WIDTH / 2; // 21260
-const PHOTO_CELL_MARGIN_X = 283;
-const PHOTO_CELL_MARGIN_Y = 400;
-const PHOTO_BOX_MAX_W = 20000;
-const PHOTO_BOX_MAX_H = 14000;
+const PHOTO_BOX_MAX_W = 38000; // 약 134mm
+const PHOTO_BOX_MAX_H = 27000; // 약 95mm
+const PHOTOS_PER_PAGE = 2; // 쪽당 2장(위·아래 1장씩)
+const PHOTO_PAGE_TITLE = '전수장학생 사진';
+const PHOTO_TITLE_VERT = 1800; // 제목 18pt
+const PHOTO_DATE_VERT = 1100; // 날짜 11pt
 const PHOTO_CAPTION_VERT = 850; // 캡션 글자 8.5pt
-const PHOTO_CAPTION_LINE = 1400; // 8.5pt × 줄간격 160% + 여유
-const PHOTO_PARA_GAP = 200;
-const PHOTO_ROWS_PER_PAGE = 3; // 쪽당 3행 × 2열 = 사진 6장
-const PHOTO_CAPTION_CHARPR = 3;
-const PHOTO_MONTH_CHARPR = 4;
+const PHOTO_TITLE_CHARPR = 4; // 18pt 굵게
+const PHOTO_DATE_CHARPR = 5; // 11pt
+const PHOTO_CAPTION_CHARPR = 3; // 8.5pt 회색
 
 const charOffsetWidth = (ch) => {
     if (ch === ' ') return 350;
@@ -255,9 +255,10 @@ const buildCharPropertiesXml = () => {
         buildCharPrXml(0, { height: 1000, bold: false }),
         buildCharPrXml(1, { height: 1000, bold: true }),
         buildCharPrXml(2, { height: 1600, bold: true }),
-        // 3: 사진 캡션(8.5pt, 회색)  4: 월 소제목(13pt 굵게)
+        // 3: 사진 캡션(8.5pt, 회색)  4: 사진 페이지 제목(18pt 굵게)  5: 날짜(11pt)
         buildCharPrXml(3, { height: PHOTO_CAPTION_VERT, bold: false, color: '#555555' }),
-        buildCharPrXml(4, { height: 1300, bold: true }),
+        buildCharPrXml(4, { height: PHOTO_TITLE_VERT, bold: true }),
+        buildCharPrXml(5, { height: PHOTO_DATE_VERT, bold: false }),
     ];
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
@@ -405,7 +406,7 @@ const buildSecPrXml = () => (
 );
 
 // ---------------------------------------------------------------------------
-// 2부 · 월별 활동 사진대지 — 사진 불러오기 · 이미지 조각(hp:pic) · 2열 표
+// 2부 · 전수장학생 사진 페이지 — 사진 불러오기 · 이미지 조각(hp:pic) · 가운데 정렬 문단(표 없음)
 // ---------------------------------------------------------------------------
 
 const PHOTO_FETCH_TIMEOUT_MS = 20000;
@@ -551,17 +552,14 @@ const computePhotoDisplay = (pixW, pixH) => {
     };
 };
 
-const captionWrapWidth = (innerWidth) => Math.round((innerWidth * 1000) / PHOTO_CAPTION_VERT);
-
-const buildPhotoCaption = ({ lecture, photo }) => {
-    const m = format(parseISO(lecture.date), 'M/d');
-    const name = photo.attendee_name ? String(photo.attendee_name).trim() : '단체';
-    const loc = String(lecture.location || '').trim();
-    return loc ? `${m} · ${name} (${loc})` : `${m} · ${name}`;
+const buildPhotoCaption = ({ photo }) => {
+    // 개인 강습: "{이름} 전수장학생" / 단체 사진: "단체" — 장소·행사명은 넣지 않는다.
+    const name = photo.attendee_name ? String(photo.attendee_name).trim() : '';
+    return name ? `${name} 전수장학생` : '단체';
 };
 
 // 한컴오피스가 저장하는 그림 개체(hp:pic) 순서·태그를 그대로 따른다.
-// treatAsChar="1"(글자처럼 취급)이라 표 칸 안에서 문단 흐름대로 놓인다.
+// treatAsChar="1"(글자처럼 취급)이라 문단 안에서 글자처럼 흐르고, 가운데 정렬 문단에서는 사진도 가운데 놓인다.
 const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
     const halfW = Math.round(displayW / 2);
     const halfH = Math.round(displayH / 2);
@@ -591,16 +589,8 @@ const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
         '</hp:pic>';
 };
 
-const buildCaptionParagraph = (pId, caption, innerWidth) => {
-    const lineStarts = getLineStarts(caption, captionWrapWidth(innerWidth));
-    return `<hp:p id="${pId}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(caption)}</hp:t></hp:run>` +
-        buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: innerWidth, lineStarts }) +
-        '</hp:p>';
-};
-
-const buildPhotoCellXml = (alloc, { entry, colAddr, rowAddr, width, height, innerWidth }) => {
-    const paras = [];
+// 사진 1장 — 가운데 정렬 문단(표 없음)
+const buildPhotoParagraph = (alloc, entry) => {
     if (entry && entry.ok) {
         const picXml = buildPicXml({
             picId: alloc.nextPic(),
@@ -610,126 +600,60 @@ const buildPhotoCellXml = (alloc, { entry, colAddr, rowAddr, width, height, inne
             pixW: entry.pixW,
             pixH: entry.pixH,
         });
-        paras.push(
+        return (
             `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
                 `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
                 buildLinesegXml({
                     vertsize: entry.displayH,
                     textheight: entry.displayH,
                     baseline: Math.round(entry.displayH * 0.85),
-                    horzsize: innerWidth,
+                    horzsize: TOTAL_WIDTH,
                     spacing: 0,
                 }) +
                 '</hp:p>'
         );
-    } else if (entry) {
-        paras.push(
-            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-                `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>사진을 불러오지 못했습니다</hp:t></hp:run>` +
-                buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: innerWidth }) +
-                '</hp:p>'
-        );
-    } else {
-        paras.push(
-            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-                '<hp:run charPrIDRef="0"><hp:t/></hp:run>' +
-                buildLinesegXml({ horzsize: innerWidth }) +
-                '</hp:p>'
-        );
     }
-    if (entry && entry.caption) {
-        paras.push(buildCaptionParagraph(alloc.nextPid(), entry.caption, innerWidth));
-    }
-
-    return `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="3">` +
-        '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">' +
-        paras.join('') +
-        '</hp:subList>' +
-        `<hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>` +
-        '<hp:cellSpan colSpan="1" rowSpan="1"/>' +
-        `<hp:cellSz width="${width}" height="${height}"/>` +
-        `<hp:cellMargin left="${PHOTO_CELL_MARGIN_X}" right="${PHOTO_CELL_MARGIN_X}" top="${PHOTO_CELL_MARGIN_Y}" bottom="${PHOTO_CELL_MARGIN_Y}"/>` +
-        '</hp:tc>';
+    return (
+        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+            `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>사진을 불러오지 못했습니다</hp:t></hp:run>` +
+            buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+            '</hp:p>'
+    );
 };
 
-const photoRowHeight = (row, innerWidth) => {
-    let picMax = 0;
-    let capLines = 1;
-    row.filter(Boolean).forEach((e) => {
-        if (e.ok) picMax = Math.max(picMax, e.displayH);
-        capLines = Math.max(capLines, countWrappedLines(e.caption, captionWrapWidth(innerWidth)));
-    });
-    return picMax + capLines * PHOTO_CAPTION_LINE + PHOTO_CELL_MARGIN_Y * 2 + PHOTO_PARA_GAP;
-};
+// 사진 바로 아래 캡션 — 가운데 정렬 문단
+const buildPhotoCaptionParagraph = (alloc, caption) => (
+    `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(caption)}</hp:t></hp:run>` +
+    buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+    '</hp:p>'
+);
 
-const buildPhotoSheetXml = (monthGroups, alloc) => {
-    const innerWidth = PHOTO_COL_WIDTH - PHOTO_CELL_MARGIN_X * 2;
+// 2부 · 전수장학생 사진 페이지 — 날짜별로 묶고, 쪽마다 제목·날짜 + 사진 2장(사진+캡션)을 새 쪽에 놓는다.
+const buildPhotoSheetXml = (dateGroups, alloc) => {
     let xml = '';
 
-    // 2부 제목 문단 — 새 쪽에서 시작
-    xml +=
-        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="2"><hp:t>${escapeXml('2부. 월별 활동 사진대지')}</hp:t></hp:run>` +
-        buildLinesegXml({ vertsize: 1600, baseline: 1360, horzsize: TOTAL_WIDTH }) +
-        '</hp:p>';
+    dateGroups.forEach(({ date, entries }) => {
+        for (let start = 0; start < entries.length; start += PHOTOS_PER_PAGE) {
+            const chunk = entries.slice(start, start + PHOTOS_PER_PAGE);
 
-    let firstMonth = true;
-    const perChunk = PHOTO_ROWS_PER_PAGE * 2;
-
-    monthGroups.forEach(({ month, entries }) => {
-        for (let start = 0; start < entries.length; start += perChunk) {
-            const chunk = entries.slice(start, start + perChunk);
-            const isFirstChunkOfMonth = start === 0;
-
-            if (isFirstChunkOfMonth) {
-                xml +=
-                    `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="${firstMonth ? '0' : '1'}" columnBreak="0" merged="0">` +
-                    `<hp:run charPrIDRef="${PHOTO_MONTH_CHARPR}"><hp:t>${escapeXml(`${month} 활동 사진`)}</hp:t></hp:run>` +
-                    buildLinesegXml({ vertsize: 1300, baseline: 1100, horzsize: TOTAL_WIDTH }) +
-                    '</hp:p>';
-                firstMonth = false;
-            }
-
-            const rows = [];
-            for (let i = 0; i < chunk.length; i += 2) {
-                rows.push([chunk[i], chunk[i + 1] || null]);
-            }
-            const rowHeights = rows.map((row) => photoRowHeight(row, innerWidth));
-            const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
-            const tableId = alloc.nextTable();
-
-            const trs = rows
-                .map((row, rowIdx) => {
-                    const rowH = rowHeights[rowIdx];
-                    const cells = [0, 1].map((colIdx) =>
-                        buildPhotoCellXml(alloc, {
-                            entry: row[colIdx],
-                            colAddr: colIdx,
-                            rowAddr: rowIdx,
-                            width: PHOTO_COL_WIDTH,
-                            height: rowH,
-                            innerWidth,
-                        })
-                    );
-                    return `<hp:tr>${cells.join('')}</hp:tr>`;
-                })
-                .join('');
-
-            // 같은 달의 두 번째 쪽부터는 표 문단에서 쪽을 새로 연다
+            // 페이지 제목 — 가운데 정렬, 매 쪽 새 쪽에서 시작
             xml +=
-                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="${isFirstChunkOfMonth ? '0' : '1'}" columnBreak="0" merged="0">` +
-                '<hp:run charPrIDRef="0">' +
-                `<hp:tbl id="${tableId}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="${rows.length}" colCnt="2" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
-                `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
-                '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
-                '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
-                '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
-                trs +
-                '</hp:tbl>' +
-                '<hp:t> </hp:t>' +
-                '</hp:run>' +
-                buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
+                `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(PHOTO_PAGE_TITLE)}</hp:t></hp:run>` +
+                buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
                 '</hp:p>';
+            // 날짜 — 왼쪽 정렬
+            xml +=
+                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+                `<hp:run charPrIDRef="${PHOTO_DATE_CHARPR}"><hp:t>${escapeXml(date)}</hp:t></hp:run>` +
+                buildLinesegXml({ vertsize: PHOTO_DATE_VERT, baseline: Math.round(PHOTO_DATE_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+                '</hp:p>';
+            // 사진 + 캡션 (위·아래 2장)
+            chunk.forEach((entry) => {
+                xml += buildPhotoParagraph(alloc, entry);
+                xml += buildPhotoCaptionParagraph(alloc, entry.caption);
+            });
         }
     });
 
@@ -938,7 +862,7 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
     const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
     // -----------------------------------------------------------------------
-    // 2부 · 월별 활동 사진대지 준비 (사진이 1장 이상 있을 때만 추가)
+    // 2부 · 전수장학생 사진 페이지 준비 (사진이 1장 이상 있을 때만 추가)
     // -----------------------------------------------------------------------
     const photoEntries = [];
     sortedLectures.forEach((lecture) => {
@@ -991,38 +915,34 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
             );
         });
 
-        const monthGroups = [];
-        const monthIndex = new Map();
+        const dateGroups = [];
+        const dateIndex = new Map();
         prepared.forEach((entry) => {
-            const month = format(parseISO(entry.lecture.date), 'M월');
-            if (!monthIndex.has(month)) {
-                monthIndex.set(month, monthGroups.length);
-                monthGroups.push({ month, entries: [] });
+            const key = format(parseISO(entry.lecture.date), 'yyyy-MM-dd');
+            if (!dateIndex.has(key)) {
+                dateIndex.set(key, dateGroups.length);
+                dateGroups.push({ date: format(parseISO(entry.lecture.date), 'yyyy. M. d.'), entries: [] });
             }
-            monthGroups[monthIndex.get(month)].entries.push(entry);
+            dateGroups[dateIndex.get(key)].entries.push(entry);
         });
 
         // 1부에서 이미 쓴 문단 id 다음부터 이어서 부여한다
         const alloc = {
             pId,
             picId: 0,
-            tableId: 2,
             nextPid() {
                 return this.pId++;
             },
             nextPic() {
                 return this.picId++;
             },
-            nextTable() {
-                return this.tableId++;
-            },
         };
-        photoSectionXml = buildPhotoSheetXml(monthGroups, alloc);
+        photoSectionXml = buildPhotoSheetXml(dateGroups, alloc);
 
         const okCount = prepared.filter((e) => e.ok).length;
         photoPreviewText =
-            '\r\n[월별 활동 사진대지]\r\n' +
-            monthGroups.map((g) => `${g.month}: ${g.entries.length}장`).join('\r\n') +
+            '\r\n[전수장학생 사진]\r\n' +
+            dateGroups.map((g) => `${g.date}: ${g.entries.length}장`).join('\r\n') +
             `\r\n`;
         photoPreviewText += okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`;
         photoPreviewText += '\r\n';
