@@ -11,34 +11,75 @@ const CELL_MARGIN_Y = 141;
 
 // ---------------------------------------------------------------------------
 // 2부 · 전수장학생 사진 페이지 규격 (HWPUNIT: 1mm = 283.46)
-//   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄. 2부는 처음에만 쪽을 나누고
-//   이후 날짜가 바뀌어도 강제 쪽 나눔 없이 흘러가면서, 한 쪽에 사진 2장이 들어간다.
-//   실제 한컴 한글 A4 세로(84186 hu, 상/하·머리/꼬리 여백 제외 안전 높이 ≈ 62000 hu) 기준.
-//   가장 큰 경우(2부 첫 쪽):
-//     제목 1800 + 540 + next 240 = 2580
-//     날짜 1100 + 220 + next 160 = 1480
-//     사진1 21500 + 캡션1 (850 + 170 + next 360 = 1380)
-//     사진2 21500 + 캡션2 1380
-//     합계 = 49820 hu (≤ 57000, 안전 여유 12180 hu)
-//   날짜가 한 번 더 끼어도 49820 + 1480 = 51300 hu 로 57000 이하.
+//   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄. 글꼴은 1부와 같은 '맑은 고딕'.
+//   텍스트 위계는 1부 제목·본문과 맞춘다:
+//     제목  '전수장학생 사진'  16pt 굵게 #000000 (1부 제목과 동일 · 2부 맨 처음 1번만)
+//     날짜  '2026. 1. 10.'     12pt 굵게 #111111 (왼쪽 정렬 · 날짜가 바뀔 때마다)
+//     캡션  '김영미 전수장학생' 10pt 보통 #222222 (가운데 정렬 · 장소·행사명 없음)
+//   한 쪽에는 사진을 딱 2장만 둔다. 3번째·5번째… 사진 차례에 pageBreak="1"을 걸어
+//   (새 날짜 문단이 앞에 있으면 그 날짜 문단에) 강제로 다음 쪽을 시작한다.
+//   실제 한컴 한글 A4 세로(84186 hu, 위 5668 · 아래 4252 제외 본문 74266 hu,
+//   줄맞춤 여유를 뺀 안전 본문 높이 62000 hu) 기준 쪽 높이 예산:
+//     제목  1600 + 줄간격 480 + next 240                       = 2320
+//     날짜  1200 + 줄간격 240 + next 160                       = 1600
+//     사진  24000 + next 280                                    = 24280
+//     캡션  prev 200 + 1000 + 줄간격 200 + next 700             = 2100
+//   · 2부 첫 쪽 (제목+날짜+사진2+캡션2) = 2320+1600+2×24280+2×2100 = 56680 hu
+//   · 일반 쪽   (날짜+사진2+캡션2)      = 1600+2×24280+2×2100      = 54360 hu
+//   · 날짜 2개 쪽(날짜A+사진1+날짜B+사진1+캡션2) = 3200+2×24280+2×2100 = 55960 hu
+//   가장 큰 쪽 = 56680 hu ≤ 62000 hu (여유 5320 hu ≈ 18.8mm).
+//   사진과 캡션 사이 = 사진 next 280 + 캡션 prev 200 = 480 hu (약 1.7mm).
+//   사진 크기(비율 유지, PHOTO_MAX_W × PHOTO_MAX_H 안):
+//     가로 4:3 → 32000×24000 · 가로 16:9 → 37000×20813 · 세로 3:4 → 18000×24000
 // ---------------------------------------------------------------------------
-const PHOTO_MAX_W = 34000; // 약 120mm (본문 폭 42520 안)
-const PHOTO_MAX_H = 21500; // 약 75.8mm
+const PHOTO_MAX_W = 37000; // 약 130.5mm (본문 폭 42520 안)
+const PHOTO_MAX_H = 24000; // 약 84.7mm
+const PHOTO_PER_PAGE = 2; // 한 쪽에 딱 2장 (강제 쪽 나눔)
+const PHOTO_SHEET_BODY_LIMIT = 62000; // A4 본문의 안전 높이 (hu)
 const PHOTO_PAGE_TITLE = '전수장학생 사진';
-const PHOTO_TITLE_VERT = 1800; // 제목 18pt
-const PHOTO_DATE_VERT = 1100; // 날짜 11pt
-const PHOTO_CAPTION_VERT = 850; // 캡션 글자 8.5pt
-const PHOTO_TITLE_CHARPR = 4; // 18pt 굵게
-const PHOTO_DATE_CHARPR = 5; // 11pt
-const PHOTO_CAPTION_CHARPR = 3; // 8.5pt 회색
-// 문단 여백(prev/next)과 줄간격을 줄여 실제 한글에서 2번째 사진이 밀리지 않게 한다.
-const PHOTO_TITLE_SPACING = 540; // 18pt × 130% 줄간격
-const PHOTO_DATE_SPACING = 220; // 11pt × 120% 줄간격
-const PHOTO_CAPTION_SPACING = 170; // 8.5pt × 120% 줄간격
+const PHOTO_TITLE_VERT = 1600; // 제목 16pt
+const PHOTO_DATE_VERT = 1200; // 날짜 12pt
+const PHOTO_CAPTION_VERT = 1000; // 캡션 글자 10pt
+const PHOTO_TITLE_CHARPR = 4; // 16pt 굵게 #000000 (1부 제목 charPr 2와 동일 규격)
+const PHOTO_DATE_CHARPR = 5; // 12pt 굵게 #111111
+const PHOTO_CAPTION_CHARPR = 3; // 10pt 보통 #222222
+const PHOTO_TITLE_SPACING = 480; // 16pt × 130% 줄간격
+const PHOTO_DATE_SPACING = 240; // 12pt × 120% 줄간격
+const PHOTO_CAPTION_SPACING = 200; // 10pt × 120% 줄간격
+const PHOTO_TITLE_NEXT = 240; // 제목 아래 여백
+const PHOTO_DATE_NEXT = 160; // 날짜 아래 여백
+const PHOTO_IMAGE_NEXT = 280; // 사진 문단 next 여백 (200~280)
+const PHOTO_CAPTION_PREV = 200; // 캡션 문단 prev 여백 (140~200) → 사진과 약 480 hu(≈1.7mm) 띄움
+const PHOTO_CAPTION_NEXT = 700; // 캡션 문단 next 여백 (600~800) → 다음 사진 덩어리와 숨 쉴 공간
 const PHOTO_TITLE_PARA = 2; // 가운데, 130%, next 240
 const PHOTO_DATE_PARA = 3; // 왼쪽, 120%, next 160, keepWithNext
-const PHOTO_IMAGE_PARA = 4; // 가운데, 100%, keepWithNext(사진이 캡션과 떨어지지 않게)
-const PHOTO_CAPTION_PARA = 5; // 가운데, 120%, next 360
+const PHOTO_IMAGE_PARA = 4; // 가운데, 100%, next 280, keepWithNext(사진이 캡션과 떨어지지 않게)
+const PHOTO_CAPTION_PARA = 5; // 가운데, 120%, prev 200, next 700
+
+// 2부 쪽 높이 예산 계산식 — 검증 스크립트와 화면 계산에서 그대로 쓴다.
+export const getPhotoSheetLayoutBudget = () => {
+    const titleBlock = PHOTO_TITLE_VERT + PHOTO_TITLE_SPACING + PHOTO_TITLE_NEXT;
+    const dateBlock = PHOTO_DATE_VERT + PHOTO_DATE_SPACING + PHOTO_DATE_NEXT;
+    const photoBlock = PHOTO_MAX_H + PHOTO_IMAGE_NEXT;
+    const captionBlock = PHOTO_CAPTION_PREV + PHOTO_CAPTION_VERT + PHOTO_CAPTION_SPACING + PHOTO_CAPTION_NEXT;
+    const firstPage = titleBlock + dateBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
+    const normalPage = dateBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
+    const twoDatesPage = 2 * dateBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
+    const worstPage = Math.max(firstPage, normalPage, twoDatesPage);
+    return {
+        titleBlock,
+        dateBlock,
+        photoBlock,
+        captionBlock,
+        firstPage,
+        normalPage,
+        twoDatesPage,
+        worstPage,
+        limit: PHOTO_SHEET_BODY_LIMIT,
+        headroom: PHOTO_SHEET_BODY_LIMIT - worstPage,
+        fits: worstPage <= PHOTO_SHEET_BODY_LIMIT,
+    };
+};
 
 const charOffsetWidth = (ch) => {
     if (ch === ' ') return 350;
@@ -269,11 +310,12 @@ const buildCharPropertiesXml = () => {
     const props = [
         buildCharPrXml(0, { height: 1000, bold: false }),
         buildCharPrXml(1, { height: 1000, bold: true }),
+        // 2: 1부·2부 제목(16pt 굵게 #000000) — 2부 제목 charPr 4와 같은 규격
         buildCharPrXml(2, { height: 1600, bold: true }),
-        // 3: 사진 캡션(8.5pt, 회색)  4: 사진 페이지 제목(18pt 굵게)  5: 날짜(11pt)
-        buildCharPrXml(3, { height: PHOTO_CAPTION_VERT, bold: false, color: '#555555' }),
-        buildCharPrXml(4, { height: PHOTO_TITLE_VERT, bold: true }),
-        buildCharPrXml(5, { height: PHOTO_DATE_VERT, bold: false }),
+        // 3: 사진 캡션(10pt 보통 #222222)  4: 사진 페이지 제목(16pt 굵게 #000000)  5: 날짜(12pt 굵게 #111111)
+        buildCharPrXml(3, { height: PHOTO_CAPTION_VERT, bold: false, color: '#222222' }),
+        buildCharPrXml(4, { height: PHOTO_TITLE_VERT, bold: true, color: '#000000' }),
+        buildCharPrXml(5, { height: PHOTO_DATE_VERT, bold: true, color: '#111111' }),
     ];
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
@@ -312,11 +354,12 @@ const buildParaPropertiesXml = () => (
     `<hh:paraProperties itemCnt="6">` +
     buildParaPrXml(0, 'LEFT') +
     buildParaPrXml(1, 'CENTER') +
-    // 2부 사진 페이지 전용 — 줄간격·문단 여백을 줄여 한 쪽에 사진 2장이 확실히 들어가게 한다.
-    buildParaPrXml(PHOTO_TITLE_PARA, 'CENTER', { lineSpacing: 130, next: 240 }) +
-    buildParaPrXml(PHOTO_DATE_PARA, 'LEFT', { lineSpacing: 120, next: 160, keepWithNext: true }) +
-    buildParaPrXml(PHOTO_IMAGE_PARA, 'CENTER', { lineSpacing: 100, keepWithNext: true }) +
-    buildParaPrXml(PHOTO_CAPTION_PARA, 'CENTER', { lineSpacing: 120, next: 360 }) +
+    // 2부 사진 페이지 전용 — 사진-캡션 사이 여백(next 280 + prev 200)과
+    // 캡션 아래 여백(next 700)을 두고, 한 쪽 예산(PHOTO_SHEET_BODY_LIMIT) 안에 2장씩 들어간다.
+    buildParaPrXml(PHOTO_TITLE_PARA, 'CENTER', { lineSpacing: 130, next: PHOTO_TITLE_NEXT }) +
+    buildParaPrXml(PHOTO_DATE_PARA, 'LEFT', { lineSpacing: 120, next: PHOTO_DATE_NEXT, keepWithNext: true }) +
+    buildParaPrXml(PHOTO_IMAGE_PARA, 'CENTER', { lineSpacing: 100, next: PHOTO_IMAGE_NEXT, keepWithNext: true }) +
+    buildParaPrXml(PHOTO_CAPTION_PARA, 'CENTER', { lineSpacing: 120, prev: PHOTO_CAPTION_PREV, next: PHOTO_CAPTION_NEXT }) +
     '</hh:paraProperties>'
 );
 
@@ -619,8 +662,9 @@ const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
         '</hp:pic>';
 };
 
-// 사진 1장 — 가운데 정렬 문단(표 없음, 문단 여백 0)
-const buildPhotoParagraph = (alloc, entry) => {
+// 사진 1장 — 가운데 정렬 문단(표 없음). pageBreak=true면 그 사진부터 새 쪽을 시작한다.
+const buildPhotoParagraph = (alloc, entry, pageBreak = false) => {
+    const breakAttr = pageBreak ? '1' : '0';
     if (entry && entry.ok) {
         const picXml = buildPicXml({
             picId: alloc.nextPic(),
@@ -631,7 +675,7 @@ const buildPhotoParagraph = (alloc, entry) => {
             pixH: entry.pixH,
         });
         return (
-            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_IMAGE_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_IMAGE_PARA}" styleIDRef="0" pageBreak="${breakAttr}" columnBreak="0" merged="0">` +
                 `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
                 buildLinesegXml({
                     vertsize: entry.displayH,
@@ -644,14 +688,14 @@ const buildPhotoParagraph = (alloc, entry) => {
         );
     }
     return (
-        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="${breakAttr}" columnBreak="0" merged="0">` +
             `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>사진을 불러오지 못했습니다</hp:t></hp:run>` +
             buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_CAPTION_SPACING }) +
             '</hp:p>'
     );
 };
 
-// 사진 바로 아래 캡션 — 가운데 정렬 문단
+// 사진 바로 아래 캡션 — 가운데 정렬 문단. 위 여백은 paraPr 5의 prev(200 hu)가 맡는다.
 const buildPhotoCaptionParagraph = (alloc, caption) => (
     `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
     `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(caption)}</hp:t></hp:run>` +
@@ -659,33 +703,48 @@ const buildPhotoCaptionParagraph = (alloc, caption) => (
     '</hp:p>'
 );
 
-// 2부 · 전수장학생 사진 — 제목은 맨 처음 1번만(새 쪽 시작) 출력하고,
-// 날짜가 바뀌면 날짜 소제목만 넣은 채 사진을 쪽 나눔 없이 쭉 이어 붙인다.
-// 한 쪽에 사진 2장이 들어가고, 3번째 사진부터 한컴 한글이 자동으로 다음 쪽으로 넘긴다.
+// 2부 · 전수장학생 사진 — 제목은 맨 처음 1번만(새 쪽 시작) 출력하고 날짜가 바뀌면 날짜 소제목.
+// 한 쪽에 사진은 딱 PHOTO_PER_PAGE(2)장만 둔다. 3번째·5번째… 사진 차례가 되면
+//   · 그 사진 앞에 새 날짜 문단이 있으면 그 날짜 문단에,
+//   · 같은 날짜가 이어지면 그 사진 문단에
+// pageBreak="1"을 걸어 강제로 다음 쪽을 시작한다.
 const buildPhotoSheetXml = (dateGroups, alloc) => {
     let xml = '';
-    let titleWritten = false;
+    let photosOnPage = 0;
 
-    dateGroups.forEach(({ date, entries }) => {
+    dateGroups.forEach(({ date, entries }, groupIndex) => {
         // 페이지 제목 — 가운데 정렬, 2부 맨 처음에만 새 쪽으로 시작한다.
-        if (!titleWritten) {
-            titleWritten = true;
+        if (groupIndex === 0) {
             xml +=
                 `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_TITLE_PARA}" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
                 `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(PHOTO_PAGE_TITLE)}</hp:t></hp:run>` +
                 buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_TITLE_SPACING }) +
                 '</hp:p>';
         }
+
         // 날짜 — 왼쪽 정렬, 날짜가 바뀔 때마다 한 줄. 바로 뒤 사진과 떨어지지 않게 keepWithNext.
+        // 앞 쪽에 사진이 이미 2장 찼다면 날짜 문단에서 새 쪽을 시작한다(날짜만 남는 고아 줄 방지).
+        let datePageBreak = false;
+        if (groupIndex > 0 && photosOnPage >= PHOTO_PER_PAGE) {
+            datePageBreak = true;
+            photosOnPage = 0;
+        }
         xml +=
-            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_DATE_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_DATE_PARA}" styleIDRef="0" pageBreak="${datePageBreak ? '1' : '0'}" columnBreak="0" merged="0">` +
             `<hp:run charPrIDRef="${PHOTO_DATE_CHARPR}"><hp:t>${escapeXml(date)}</hp:t></hp:run>` +
             buildLinesegXml({ vertsize: PHOTO_DATE_VERT, baseline: Math.round(PHOTO_DATE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_DATE_SPACING }) +
             '</hp:p>';
-        // 사진 + 캡션 — 쪽 나눔 없이 연속으로
+
+        // 사진 + 캡션 — 한 쪽에 2장까지만. 3번째 사진부터 새 쪽을 강제한다.
         entries.forEach((entry) => {
-            xml += buildPhotoParagraph(alloc, entry);
+            let photoPageBreak = false;
+            if (photosOnPage >= PHOTO_PER_PAGE) {
+                photoPageBreak = true;
+                photosOnPage = 0;
+            }
+            xml += buildPhotoParagraph(alloc, entry, photoPageBreak);
             xml += buildPhotoCaptionParagraph(alloc, entry.caption);
+            photosOnPage += 1;
         });
     });
 
