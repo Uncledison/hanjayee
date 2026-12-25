@@ -9,6 +9,22 @@ const MIN_ROW_HEIGHT = 2000;
 const CELL_MARGIN_X = 283;
 const CELL_MARGIN_Y = 141;
 
+// ---------------------------------------------------------------------------
+// 2부 · 월별 활동 사진대지 규격 (HWPUNIT: 1mm = 283.46)
+//   본문 폭 42520 → 2열 표(칸 21260) · 사진 최대 20000×14000(약 70.6×49.4mm)
+// ---------------------------------------------------------------------------
+const PHOTO_COL_WIDTH = TOTAL_WIDTH / 2; // 21260
+const PHOTO_CELL_MARGIN_X = 283;
+const PHOTO_CELL_MARGIN_Y = 400;
+const PHOTO_BOX_MAX_W = 20000;
+const PHOTO_BOX_MAX_H = 14000;
+const PHOTO_CAPTION_VERT = 850; // 캡션 글자 8.5pt
+const PHOTO_CAPTION_LINE = 1400; // 8.5pt × 줄간격 160% + 여유
+const PHOTO_PARA_GAP = 200;
+const PHOTO_ROWS_PER_PAGE = 3; // 쪽당 3행 × 2열 = 사진 6장
+const PHOTO_CAPTION_CHARPR = 3;
+const PHOTO_MONTH_CHARPR = 4;
+
 const charOffsetWidth = (ch) => {
     if (ch === ' ') return 350;
     const code = ch.codePointAt(0);
@@ -219,8 +235,8 @@ const buildBorderFillsXml = () => {
     return `<hh:borderFills itemCnt="${fills.length}">${fills.join('')}</hh:borderFills>`;
 };
 
-const buildCharPrXml = (id, { height = 1000, bold = false } = {}) => (
-    `<hh:charPr id="${id}" height="${height}" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">` +
+const buildCharPrXml = (id, { height = 1000, bold = false, color = '#000000' } = {}) => (
+    `<hh:charPr id="${id}" height="${height}" textColor="${color}" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">` +
     '<hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
     '<hh:ratio hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>' +
     '<hh:spacing hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
@@ -239,6 +255,9 @@ const buildCharPropertiesXml = () => {
         buildCharPrXml(0, { height: 1000, bold: false }),
         buildCharPrXml(1, { height: 1000, bold: true }),
         buildCharPrXml(2, { height: 1600, bold: true }),
+        // 3: 사진 캡션(8.5pt, 회색)  4: 월 소제목(13pt 굵게)
+        buildCharPrXml(3, { height: PHOTO_CAPTION_VERT, bold: false, color: '#555555' }),
+        buildCharPrXml(4, { height: 1300, bold: true }),
     ];
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
@@ -318,16 +337,17 @@ const buildHeaderXml = () => (
     '</hh:head>'
 );
 
-const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WIDTH, lineStarts = null } = {}) => {
-    const spacing = Math.round(vertsize * 0.6);
+const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WIDTH, lineStarts = null, spacing: spacingOverride = null, textheight = null } = {}) => {
+    const spacing = spacingOverride != null ? spacingOverride : Math.round(vertsize * 0.6);
+    const th = textheight != null ? textheight : vertsize;
     if (!lineStarts || lineStarts.length === 0) {
-        return `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="${vertsize}" textheight="${vertsize}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/></hp:linesegarray>`;
+        return `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="${vertsize}" textheight="${th}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/></hp:linesegarray>`;
     }
     const lineHeight = Math.round(vertsize * 1.6);
     const segs = lineStarts
         .map(
             (textpos, i) =>
-                `<hp:lineseg textpos="${textpos}" vertpos="${i * lineHeight}" vertsize="${vertsize}" textheight="${vertsize}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/>`
+                `<hp:lineseg textpos="${textpos}" vertpos="${i * lineHeight}" vertsize="${vertsize}" textheight="${th}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/>`
         )
         .join('');
     return `<hp:linesegarray>${segs}</hp:linesegarray>`;
@@ -384,11 +404,348 @@ const buildSecPrXml = () => (
     '</hp:secPr>'
 );
 
-export const generateHwpxDocument = async (lectures) => {
+// ---------------------------------------------------------------------------
+// 2부 · 월별 활동 사진대지 — 사진 불러오기 · 이미지 조각(hp:pic) · 2열 표
+// ---------------------------------------------------------------------------
+
+const PHOTO_FETCH_TIMEOUT_MS = 20000;
+
+const readJpegSize = (bytes) => {
+    if (!bytes || bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+    let i = 2;
+    while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xff) {
+            i += 1;
+            continue;
+        }
+        const marker = bytes[i + 1];
+        if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+            i += 2;
+            continue;
+        }
+        const len = (bytes[i + 2] << 8) | bytes[i + 3];
+        if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+            const h = (bytes[i + 5] << 8) | bytes[i + 6];
+            const w = (bytes[i + 7] << 8) | bytes[i + 8];
+            return { w, h };
+        }
+        i += 2 + len;
+    }
+    return null;
+};
+
+const decodeImage = async (blob) => {
+    if (typeof createImageBitmap === 'function') {
+        try {
+            const bmp = await createImageBitmap(blob);
+            return {
+                src: bmp,
+                w: bmp.width,
+                h: bmp.height,
+                close: () => {
+                    if (typeof bmp.close === 'function') bmp.close();
+                },
+            };
+        } catch {
+            // 아래 Image 경로로 재시도
+        }
+    }
+    if (typeof document === 'undefined') return null;
+    return new Promise((resolve) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve({ src: img, w: img.naturalWidth, h: img.naturalHeight, close: () => {} });
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            resolve(null);
+        };
+        img.src = url;
+    });
+};
+
+const canvasToJpegBytes = (source, w, h) =>
+    new Promise((resolve) => {
+        if (typeof document === 'undefined') {
+            resolve(null);
+            return;
+        }
+        try {
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(source, 0, 0, w, h);
+            canvas.toBlob(async (blob) => {
+                if (!blob) {
+                    resolve(null);
+                    return;
+                }
+                resolve(new Uint8Array(await blob.arrayBuffer()));
+            }, 'image/jpeg', 0.85);
+        } catch {
+            resolve(null);
+        }
+    });
+
+/** 사진 URL → JPEG 바이트 + 픽셀 크기. 실패하면 throw (해당 칸만 안내 문구로 넘어감) */
+const loadPhotoAsset = async (url) => {
+    if (!url) throw new Error('사진 주소가 없습니다.');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), PHOTO_FETCH_TIMEOUT_MS) : null;
+    let res;
+    try {
+        res = await fetch(url, {
+            mode: 'cors',
+            credentials: 'omit',
+            signal: controller ? controller.signal : undefined,
+        });
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+    if (!res.ok) throw new Error(`사진 응답 오류 (${res.status})`);
+
+    const blob = await res.blob();
+    const mime = String(blob.type || '').toLowerCase();
+    let bytes = new Uint8Array(await blob.arrayBuffer());
+
+    const decoded = await decodeImage(mime ? blob : new Blob([bytes], { type: 'image/jpeg' }));
+    let pixW = decoded ? decoded.w : 0;
+    let pixH = decoded ? decoded.h : 0;
+
+    if (decoded && mime && !mime.includes('jpeg') && !mime.includes('jpg')) {
+        const jpg = await canvasToJpegBytes(decoded.src, pixW, pixH);
+        if (!jpg) {
+            decoded.close();
+            throw new Error(`JPEG로 변환할 수 없는 사진 형식: ${mime}`);
+        }
+        bytes = jpg;
+    }
+    if (decoded) decoded.close();
+
+    if (!pixW || !pixH) {
+        const parsed = readJpegSize(bytes);
+        if (parsed) {
+            pixW = parsed.w;
+            pixH = parsed.h;
+        }
+    }
+    if (!pixW || !pixH) {
+        pixW = 1200;
+        pixH = 900;
+    }
+    return { bytes, pixW, pixH };
+};
+
+const computePhotoDisplay = (pixW, pixH) => {
+    const w = Math.max(1, pixW || 1200);
+    const h = Math.max(1, pixH || 900);
+    const scale = Math.min(PHOTO_BOX_MAX_W / w, PHOTO_BOX_MAX_H / h);
+    return {
+        displayW: Math.max(1, Math.round(w * scale)),
+        displayH: Math.max(1, Math.round(h * scale)),
+    };
+};
+
+const captionWrapWidth = (innerWidth) => Math.round((innerWidth * 1000) / PHOTO_CAPTION_VERT);
+
+const buildPhotoCaption = ({ lecture, photo }) => {
+    const m = format(parseISO(lecture.date), 'M/d');
+    const name = photo.attendee_name ? String(photo.attendee_name).trim() : '단체';
+    const loc = String(lecture.location || '').trim();
+    return loc ? `${m} · ${name} (${loc})` : `${m} · ${name}`;
+};
+
+// 한컴오피스가 저장하는 그림 개체(hp:pic) 순서·태그를 그대로 따른다.
+// treatAsChar="1"(글자처럼 취급)이라 표 칸 안에서 문단 흐름대로 놓인다.
+const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
+    const halfW = Math.round(displayW / 2);
+    const halfH = Math.round(displayH / 2);
+    const dimW = Math.max(1, Math.round(pixW * 75));
+    const dimH = Math.max(1, Math.round(pixH * 75));
+    return `<hp:pic id="${picId}" zOrder="${picId}" numberingType="PICTURE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${500000 + picId}" reverse="0">` +
+        '<hp:offset x="0" y="0"/>' +
+        `<hp:orgSz width="${displayW}" height="${displayH}"/>` +
+        `<hp:curSz width="${displayW}" height="${displayH}"/>` +
+        '<hp:flip horizontal="0" vertical="0"/>' +
+        `<hp:rotationInfo angle="0" centerX="${halfW}" centerY="${halfH}" rotateimage="1"/>` +
+        '<hp:renderingInfo>' +
+        '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
+        '<hc:scaMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
+        '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
+        '</hp:renderingInfo>' +
+        `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${displayW}" y="0"/><hc:pt2 x="${displayW}" y="${displayH}"/><hc:pt3 x="0" y="${displayH}"/></hp:imgRect>` +
+        `<hp:imgClip left="0" right="${dimW}" top="0" bottom="${dimH}"/>` +
+        '<hp:effects/>' +
+        '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
+        `<hp:imgDim dimwidth="${dimW}" dimheight="${dimH}"/>` +
+        `<hc:img binaryItemIDRef="${itemId}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>` +
+        `<hp:sz width="${displayW}" widthRelTo="ABSOLUTE" height="${displayH}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+        '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
+        '<hp:shapeComment>사진</hp:shapeComment>' +
+        '</hp:pic>';
+};
+
+const buildCaptionParagraph = (pId, caption, innerWidth) => {
+    const lineStarts = getLineStarts(caption, captionWrapWidth(innerWidth));
+    return `<hp:p id="${pId}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(caption)}</hp:t></hp:run>` +
+        buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: innerWidth, lineStarts }) +
+        '</hp:p>';
+};
+
+const buildPhotoCellXml = (alloc, { entry, colAddr, rowAddr, width, height, innerWidth }) => {
+    const paras = [];
+    if (entry && entry.ok) {
+        const picXml = buildPicXml({
+            picId: alloc.nextPic(),
+            itemId: entry.itemId,
+            displayW: entry.displayW,
+            displayH: entry.displayH,
+            pixW: entry.pixW,
+            pixH: entry.pixH,
+        });
+        paras.push(
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+                `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
+                buildLinesegXml({
+                    vertsize: entry.displayH,
+                    textheight: entry.displayH,
+                    baseline: Math.round(entry.displayH * 0.85),
+                    horzsize: innerWidth,
+                    spacing: 0,
+                }) +
+                '</hp:p>'
+        );
+    } else if (entry) {
+        paras.push(
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+                `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>사진을 불러오지 못했습니다</hp:t></hp:run>` +
+                buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: innerWidth }) +
+                '</hp:p>'
+        );
+    } else {
+        paras.push(
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+                '<hp:run charPrIDRef="0"><hp:t/></hp:run>' +
+                buildLinesegXml({ horzsize: innerWidth }) +
+                '</hp:p>'
+        );
+    }
+    if (entry && entry.caption) {
+        paras.push(buildCaptionParagraph(alloc.nextPid(), entry.caption, innerWidth));
+    }
+
+    return `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="3">` +
+        '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">' +
+        paras.join('') +
+        '</hp:subList>' +
+        `<hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>` +
+        '<hp:cellSpan colSpan="1" rowSpan="1"/>' +
+        `<hp:cellSz width="${width}" height="${height}"/>` +
+        `<hp:cellMargin left="${PHOTO_CELL_MARGIN_X}" right="${PHOTO_CELL_MARGIN_X}" top="${PHOTO_CELL_MARGIN_Y}" bottom="${PHOTO_CELL_MARGIN_Y}"/>` +
+        '</hp:tc>';
+};
+
+const photoRowHeight = (row, innerWidth) => {
+    let picMax = 0;
+    let capLines = 1;
+    row.filter(Boolean).forEach((e) => {
+        if (e.ok) picMax = Math.max(picMax, e.displayH);
+        capLines = Math.max(capLines, countWrappedLines(e.caption, captionWrapWidth(innerWidth)));
+    });
+    return picMax + capLines * PHOTO_CAPTION_LINE + PHOTO_CELL_MARGIN_Y * 2 + PHOTO_PARA_GAP;
+};
+
+const buildPhotoSheetXml = (monthGroups, alloc) => {
+    const innerWidth = PHOTO_COL_WIDTH - PHOTO_CELL_MARGIN_X * 2;
+    let xml = '';
+
+    // 2부 제목 문단 — 새 쪽에서 시작
+    xml +=
+        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
+        `<hp:run charPrIDRef="2"><hp:t>${escapeXml('2부. 월별 활동 사진대지')}</hp:t></hp:run>` +
+        buildLinesegXml({ vertsize: 1600, baseline: 1360, horzsize: TOTAL_WIDTH }) +
+        '</hp:p>';
+
+    let firstMonth = true;
+    const perChunk = PHOTO_ROWS_PER_PAGE * 2;
+
+    monthGroups.forEach(({ month, entries }) => {
+        for (let start = 0; start < entries.length; start += perChunk) {
+            const chunk = entries.slice(start, start + perChunk);
+            const isFirstChunkOfMonth = start === 0;
+
+            if (isFirstChunkOfMonth) {
+                xml +=
+                    `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="${firstMonth ? '0' : '1'}" columnBreak="0" merged="0">` +
+                    `<hp:run charPrIDRef="${PHOTO_MONTH_CHARPR}"><hp:t>${escapeXml(`${month} 활동 사진`)}</hp:t></hp:run>` +
+                    buildLinesegXml({ vertsize: 1300, baseline: 1100, horzsize: TOTAL_WIDTH }) +
+                    '</hp:p>';
+                firstMonth = false;
+            }
+
+            const rows = [];
+            for (let i = 0; i < chunk.length; i += 2) {
+                rows.push([chunk[i], chunk[i + 1] || null]);
+            }
+            const rowHeights = rows.map((row) => photoRowHeight(row, innerWidth));
+            const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
+            const tableId = alloc.nextTable();
+
+            const trs = rows
+                .map((row, rowIdx) => {
+                    const rowH = rowHeights[rowIdx];
+                    const cells = [0, 1].map((colIdx) =>
+                        buildPhotoCellXml(alloc, {
+                            entry: row[colIdx],
+                            colAddr: colIdx,
+                            rowAddr: rowIdx,
+                            width: PHOTO_COL_WIDTH,
+                            height: rowH,
+                            innerWidth,
+                        })
+                    );
+                    return `<hp:tr>${cells.join('')}</hp:tr>`;
+                })
+                .join('');
+
+            // 같은 달의 두 번째 쪽부터는 표 문단에서 쪽을 새로 연다
+            xml +=
+                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="${isFirstChunkOfMonth ? '0' : '1'}" columnBreak="0" merged="0">` +
+                '<hp:run charPrIDRef="0">' +
+                `<hp:tbl id="${tableId}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="${rows.length}" colCnt="2" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
+                `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
+                '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+                '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
+                '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+                trs +
+                '</hp:tbl>' +
+                '<hp:t> </hp:t>' +
+                '</hp:run>' +
+                buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+                '</hp:p>';
+        }
+    });
+
+    return xml;
+};
+
+export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
     if (!lectures || lectures.length === 0) {
         alert('데이터가 없습니다.');
         return null;
     }
+
+    const getPhotos =
+        typeof photosByLecture === 'function'
+            ? photosByLecture
+            : (id) => (photosByLecture && (photosByLecture[String(id)] ?? photosByLecture[id])) || [];
 
     const sortedLectures = [...lectures].sort((a, b) => new Date(a.date) - new Date(b.date));
     const groupedByMonth = {};
@@ -580,6 +937,97 @@ export const generateHwpxDocument = async (lectures) => {
 
     const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
+    // -----------------------------------------------------------------------
+    // 2부 · 월별 활동 사진대지 준비 (사진이 1장 이상 있을 때만 추가)
+    // -----------------------------------------------------------------------
+    const photoEntries = [];
+    sortedLectures.forEach((lecture) => {
+        (getPhotos(lecture.id) || []).forEach((photo) => {
+            photoEntries.push({ lecture, photo });
+        });
+    });
+
+    let photoSectionXml = '';
+    const binDataEntries = [];
+    const photoManifestItems = [];
+    let photoPreviewText = '';
+
+    if (photoEntries.length > 0) {
+        const prepared = await Promise.all(
+            photoEntries.map(async (entry) => {
+                try {
+                    const asset = await loadPhotoAsset(entry.photo.photo_url);
+                    const { displayW, displayH } = computePhotoDisplay(asset.pixW, asset.pixH);
+                    return {
+                        ...entry,
+                        ok: true,
+                        bytes: asset.bytes,
+                        pixW: asset.pixW,
+                        pixH: asset.pixH,
+                        displayW,
+                        displayH,
+                        caption: buildPhotoCaption(entry),
+                    };
+                } catch (err) {
+                    console.warn(
+                        '사진을 불러오지 못해 안내 문구로 대체합니다:',
+                        entry.photo && entry.photo.photo_url,
+                        err && err.message ? err.message : err
+                    );
+                    return { ...entry, ok: false, caption: buildPhotoCaption(entry) };
+                }
+            })
+        );
+
+        let seq = 0;
+        prepared.forEach((entry) => {
+            if (!entry.ok) return;
+            seq += 1;
+            entry.itemId = `image${seq}`;
+            entry.fileName = `img_${String(seq).padStart(3, '0')}.jpg`;
+            binDataEntries.push({ name: `BinData/${entry.fileName}`, content: entry.bytes });
+            photoManifestItems.push(
+                `<opf:item id="${entry.itemId}" href="BinData/${entry.fileName}" media-type="image/jpeg" isEmbeded="1"/>`
+            );
+        });
+
+        const monthGroups = [];
+        const monthIndex = new Map();
+        prepared.forEach((entry) => {
+            const month = format(parseISO(entry.lecture.date), 'M월');
+            if (!monthIndex.has(month)) {
+                monthIndex.set(month, monthGroups.length);
+                monthGroups.push({ month, entries: [] });
+            }
+            monthGroups[monthIndex.get(month)].entries.push(entry);
+        });
+
+        // 1부에서 이미 쓴 문단 id 다음부터 이어서 부여한다
+        const alloc = {
+            pId,
+            picId: 0,
+            tableId: 2,
+            nextPid() {
+                return this.pId++;
+            },
+            nextPic() {
+                return this.picId++;
+            },
+            nextTable() {
+                return this.tableId++;
+            },
+        };
+        photoSectionXml = buildPhotoSheetXml(monthGroups, alloc);
+
+        const okCount = prepared.filter((e) => e.ok).length;
+        photoPreviewText =
+            '\r\n[월별 활동 사진대지]\r\n' +
+            monthGroups.map((g) => `${g.month}: ${g.entries.length}장`).join('\r\n') +
+            `\r\n`;
+        photoPreviewText += okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`;
+        photoPreviewText += '\r\n';
+    }
+
     const contentHpf =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
         `<opf:package ${HWPX_NS} version="" unique-identifier="" id="">` +
@@ -599,6 +1047,7 @@ export const generateHwpxDocument = async (lectures) => {
         '<opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>' +
         '<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>' +
         '<opf:item id="settings" href="settings.xml" media-type="application/xml"/>' +
+        photoManifestItems.join('') +
         '</opf:manifest>' +
         '<opf:spine>' +
         '<opf:itemref idref="header" linear="yes"/>' +
@@ -608,7 +1057,7 @@ export const generateHwpxDocument = async (lectures) => {
 
     const headerXml = buildHeaderXml();
 
-    const previewText = `${title}\r\n${previewLines.join('\r\n')}\r\n`;
+    const previewText = `${title}\r\n${previewLines.join('\r\n')}\r\n` + photoPreviewText;
 
     const sectionXml =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
@@ -633,6 +1082,7 @@ export const generateHwpxDocument = async (lectures) => {
         '</hp:run>' +
         buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
         '</hp:p>' +
+        photoSectionXml +
         '</hs:sec>';
 
     return createZipBlob([
@@ -640,6 +1090,7 @@ export const generateHwpxDocument = async (lectures) => {
         { name: 'version.xml', content: versionXml },
         { name: 'Contents/header.xml', content: headerXml },
         { name: 'Contents/section0.xml', content: sectionXml },
+        ...binDataEntries,
         { name: 'Preview/PrvText.txt', content: previewText },
         { name: 'settings.xml', content: settingsXml },
         { name: 'META-INF/container.rdf', content: containerRdf },
@@ -649,9 +1100,9 @@ export const generateHwpxDocument = async (lectures) => {
     ]);
 };
 
-export const downloadHwpxFile = async (lectures) => {
+export const downloadHwpxFile = async (lectures, photosByLecture = {}) => {
     try {
-        const blob = await generateHwpxDocument(lectures);
+        const blob = await generateHwpxDocument(lectures, photosByLecture);
         if (!blob) return;
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');

@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
-import { X, Plus, Trash2, Save, MapPin, Tag } from 'lucide-react';
-import { useLecture } from '../context/LectureContext';
+import { useState, useEffect, useRef } from 'react';
+import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw } from 'lucide-react';
+import { useLecture } from '../context/useLecture';
+import { compressImage } from '../utils/imageCompress';
 
 const FIXED_ATTENDEES = [
     '한자이', '김재락', '김춘교', '원성원', '황기영',
@@ -12,11 +13,35 @@ const FIXED_ATTENDEES = [
 
 const DEFAULT_LOCATION = '가곡전수소';
 const CATEGORIES = ['교육', '전체모임', '전수발표회'];
+// 사진 대상 칩: null = 단체 사진
+const GROUP_TARGET = '__group__';
 
-const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
-    const { addLecture, updateLecture, deleteLecture } = useLecture();
+const parseCustomAttendees = (text) =>
+    String(text || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
 
-    const [formData, setFormData] = useState({
+const buildInitialForm = (existingLecture, selectedDate) => {
+    if (existingLecture) {
+        const location = existingLecture.location || '';
+        const category = existingLecture.category || '';
+        const customLoc = location !== DEFAULT_LOCATION;
+        const customCat = !CATEGORIES.includes(category);
+        return {
+            date: existingLecture.date || selectedDate,
+            startTime: existingLecture.startTime || '09:00',
+            endTime: existingLecture.endTime || '11:00',
+            location: customLoc ? location : DEFAULT_LOCATION,
+            locationCustom: customLoc ? location : '',
+            category: customCat ? CATEGORIES[0] : category,
+            categoryCustom: customCat ? category : '',
+            attendees: existingLecture.attendees || [],
+            customAttendees: existingLecture.customAttendees || '',
+            content: existingLecture.content || '',
+        };
+    }
+    return {
         date: selectedDate,
         startTime: '09:00',
         endTime: '11:00',
@@ -26,47 +51,127 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         categoryCustom: '',
         attendees: [],
         customAttendees: '',
-        content: ''
-    });
+        content: '',
+    };
+};
 
-    const [isLocationCustom, setIsLocationCustom] = useState(false);
-    const [isCategoryCustom, setIsCategoryCustom] = useState(false);
+const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
+    const {
+        addLecture,
+        updateLecture,
+        deleteLecture,
+        getPhotosForLecture,
+        addLecturePhotos,
+        removeLecturePhoto,
+        photosAvailable,
+        photosLoading,
+    } = useLecture();
 
+    const [formData, setFormData] = useState(() => buildInitialForm(existingLecture, selectedDate));
+    const [isLocationCustom, setIsLocationCustom] = useState(
+        () => !!existingLecture && (existingLecture.location || '') !== DEFAULT_LOCATION
+    );
+    const [isCategoryCustom, setIsCategoryCustom] = useState(
+        () => !!existingLecture && !CATEGORIES.includes(existingLecture.category || '')
+    );
+
+    // --- 사진 상태 -----------------------------------------------------------
+    const existingPhotos = existingLecture ? getPhotosForLecture(existingLecture.id) : [];
+    const [removedIds, setRemovedIds] = useState(() => new Set());
+    const [pendingPhotos, setPendingPhotos] = useState([]); // { key, blob, previewUrl, attendeeName }
+    const [photoTarget, setPhotoTarget] = useState(GROUP_TARGET);
+    const [compressingCount, setCompressingCount] = useState(0);
+    const [saving, setSaving] = useState(false);
+
+    const pendingRef = useRef([]);
     useEffect(() => {
-        if (existingLecture) {
-            const customLoc = (existingLecture.location || '') !== DEFAULT_LOCATION;
-            const customCat = !CATEGORIES.includes(existingLecture.category || '');
-            setFormData({
-                ...existingLecture,
-                locationCustom: customLoc ? (existingLecture.location || '') : '',
-                categoryCustom: customCat ? (existingLecture.category || '') : '',
-                attendees: existingLecture.attendees || [],
-                customAttendees: existingLecture.customAttendees || '',
-                content: existingLecture.content || '',
-            });
-            setIsLocationCustom(customLoc);
-            setIsCategoryCustom(customCat);
-        } else {
-            setFormData(prev => ({ ...prev, date: selectedDate }));
-        }
-    }, [existingLecture, selectedDate]);
+        pendingRef.current = pendingPhotos;
+    }, [pendingPhotos]);
+    // 화면을 닫을 때 남아 있는 미리보기 URL 정리
+    useEffect(() => () => {
+        pendingRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    }, []);
+
+    const people = [
+        ...new Set([...formData.attendees, ...parseCustomAttendees(formData.customAttendees)]),
+    ];
+    const effectiveTarget =
+        photoTarget !== GROUP_TARGET && !people.includes(photoTarget) ? GROUP_TARGET : photoTarget;
+
+    const activeExistingPhotos = existingPhotos.filter((p) => !removedIds.has(p.id));
+    const removedPhotos = existingPhotos.filter((p) => removedIds.has(p.id));
+
+    const countForTarget = (target) => {
+        const match = (name) => (target === GROUP_TARGET ? !name : name === target);
+        return (
+            activeExistingPhotos.filter((p) => match(p.attendee_name || '')).length +
+            pendingPhotos.filter((p) => match(p.attendeeName || '')).length
+        );
+    };
+
+    const totalPhotoCount = activeExistingPhotos.length + pendingPhotos.length;
 
     const handleAttendeeToggle = (name) => {
-        setFormData(prev => {
+        setFormData((prev) => {
             const exists = prev.attendees.includes(name);
             return {
                 ...prev,
                 attendees: exists
-                    ? prev.attendees.filter(a => a !== name)
-                    : [...prev.attendees, name]
+                    ? prev.attendees.filter((a) => a !== name)
+                    : [...prev.attendees, name],
             };
         });
     };
 
+    const handlePhotoFiles = async (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = ''; // 같은 파일을 다시 골라도 동작하도록 초기화
+        if (files.length === 0) return;
 
+        const target = effectiveTarget;
+        setCompressingCount((c) => c + files.length);
+        for (const file of files) {
+            try {
+                const blob = await compressImage(file);
+                const previewUrl = URL.createObjectURL(blob);
+                const key = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+                setPendingPhotos((prev) => [
+                    ...prev,
+                    {
+                        key,
+                        blob,
+                        previewUrl,
+                        attendeeName: target === GROUP_TARGET ? null : target,
+                    },
+                ]);
+            } catch (err) {
+                alert(err?.message || '사진을 추가하지 못했습니다.');
+            } finally {
+                setCompressingCount((c) => Math.max(0, c - 1));
+            }
+        }
+    };
 
-    const handleSubmit = (e) => {
+    const removePendingPhoto = (key) => {
+        setPendingPhotos((prev) => {
+            const target = prev.find((p) => p.key === key);
+            if (target) URL.revokeObjectURL(target.previewUrl);
+            return prev.filter((p) => p.key !== key);
+        });
+    };
+
+    const toggleExistingRemoval = (id) => {
+        setRemovedIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const handleSubmit = async (e) => {
         e.preventDefault();
+        if (saving) return;
 
         // Create a clean object with only database fields
         const dataToSave = {
@@ -77,17 +182,53 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
             category: isCategoryCustom ? formData.categoryCustom : formData.category,
             attendees: formData.attendees,
             customAttendees: formData.customAttendees || '',
-            content: formData.content || ''
+            content: formData.content || '',
         };
 
-        if (existingLecture) {
-            updateLecture(existingLecture.id, dataToSave);
-        } else {
-            addLecture(dataToSave);
-        }
+        setSaving(true);
+        try {
+            let lectureId = existingLecture?.id;
+            if (existingLecture) {
+                const ok = await updateLecture(existingLecture.id, dataToSave);
+                if (!ok) return;
+            } else {
+                const created = await addLecture(dataToSave);
+                if (!created) return;
+                lectureId = created.id;
+            }
 
-        onClose();
+            // 1) 삭제 예정 사진 반영
+            for (const photo of removedPhotos) {
+                await removeLecturePhoto(photo);
+            }
+            // 2) 새 사진 업로드
+            const failedCount = await uploadPendingPhotos(lectureId);
+            if (failedCount > 0) {
+                alert(`사진 ${pendingPhotos.length - failedCount}장은 저장했고, ${failedCount}장은 업로드하지 못했습니다.`);
+            }
+            onClose();
+        } finally {
+            setSaving(false);
+        }
     };
+
+    const uploadPendingPhotos = async (lectureId) => {
+        if (pendingPhotos.length === 0) return 0;
+        if (lectureId === undefined || lectureId === null) {
+            alert('일정을 먼저 저장해야 사진을 올릴 수 있습니다.');
+            return pendingPhotos.length;
+        }
+        const { failed } = await addLecturePhotos(
+            lectureId,
+            pendingPhotos.map((p) => ({ blob: p.blob, attendeeName: p.attendeeName }))
+        );
+        return failed.length;
+    };
+
+    const photoChips = [
+        { value: GROUP_TARGET, label: '단체 사진' },
+        ...people.map((name) => ({ value: name, label: name })),
+    ];
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/20 backdrop-blur-sm animate-fade-in">
@@ -275,6 +416,139 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none resize-none placeholder:text-slate-400"
                             />
                         </div>
+
+                        {/* Photos Section */}
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                            <div className="flex items-center justify-between">
+                                <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide flex items-center gap-1">
+                                    <Camera size={13} /> 사진
+                                </label>
+                                <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                    {totalPhotoCount}장
+                                </span>
+                            </div>
+
+                            {photosLoading ? (
+                                <p className="text-xs text-slate-400">사진 불러오는 중...</p>
+                            ) : !photosAvailable ? (
+                                <p className="text-[11px] leading-relaxed text-slate-500 bg-white border border-dashed border-slate-200 rounded-xl p-2.5">
+                                    사진 저장소가 아직 준비되지 않았습니다. Supabase에서
+                                    <code className="mx-1 text-slate-600">20261225_lecture_photos.sql</code>
+                                    을 1회 실행하면 사진을 추가할 수 있습니다.
+                                </p>
+                            ) : (
+                                <>
+                                    {/* 사진 대상 칩: 단체 사진 + 참석자별 */}
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {photoChips.map((chip) => {
+                                            const count = countForTarget(chip.value);
+                                            const selected = effectiveTarget === chip.value;
+                                            return (
+                                                <button
+                                                    key={chip.value}
+                                                    type="button"
+                                                    aria-pressed={selected}
+                                                    onClick={() => setPhotoTarget(chip.value)}
+                                                    className={`px-2.5 py-1 text-[11px] rounded-full border font-medium transition-all ${selected
+                                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                                                        : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
+                                                        }`}
+                                                >
+                                                    {chip.label}
+                                                    {count > 0 && (
+                                                        <span className={`ml-1 ${selected ? 'text-indigo-100' : 'text-indigo-500'}`}>
+                                                            {count}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+
+                                    {/* 썸네일 + 사진 추가 타일 */}
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                        {activeExistingPhotos.map((photo) => (
+                                            <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200">
+                                                <img
+                                                    src={photo.photo_url}
+                                                    alt={photo.attendee_name || '단체 사진'}
+                                                    className="w-full h-full object-cover"
+                                                    loading="lazy"
+                                                />
+                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-medium leading-none">
+                                                    {photo.attendee_name || '단체'}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    aria-label="사진 삭제"
+                                                    onClick={() => toggleExistingRemoval(photo.id)}
+                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                >
+                                                    <X size={12} />
+                                                </button>
+                                            </div>
+                                        ))}
+
+                                        {removedPhotos.map((photo) => (
+                                            <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200 opacity-40">
+                                                <img src={photo.photo_url} alt="" className="w-full h-full object-cover" />
+                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-medium leading-none">
+                                                    삭제 예정
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    aria-label="사진 삭제 취소"
+                                                    onClick={() => toggleExistingRemoval(photo.id)}
+                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-indigo-600 transition-colors"
+                                                >
+                                                    <RotateCcw size={11} />
+                                                </button>
+                                            </div>
+                                        ))}
+
+                                        {pendingPhotos.map((photo) => (
+                                            <div key={photo.key} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200 ring-2 ring-indigo-300">
+                                                <img
+                                                    src={photo.previewUrl}
+                                                    alt={photo.attendeeName || '단체 사진'}
+                                                    className="w-full h-full object-cover"
+                                                />
+                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-indigo-600/85 text-white text-[10px] font-medium leading-none">
+                                                    {photo.attendeeName || '단체'} · 저장 대기
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    aria-label="추가한 사진 빼기"
+                                                    onClick={() => removePendingPhoto(photo.key)}
+                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                >
+                                                    <X size={12} />
+                                                </button>
+                                            </div>
+                                        ))}
+
+                                        <label className="aspect-square rounded-xl border-2 border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-slate-500 cursor-pointer hover:border-indigo-400 hover:text-indigo-600 active:scale-95 transition-all">
+                                            <ImagePlus size={20} />
+                                            <span className="text-[11px] font-semibold mt-1">
+                                                {compressingCount > 0 ? '압축 중...' : '사진 추가'}
+                                            </span>
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                aria-label="사진 추가"
+                                                className="hidden"
+                                                onChange={handlePhotoFiles}
+                                            />
+                                        </label>
+                                    </div>
+
+                                    <p className="text-[10px] leading-relaxed text-slate-400">
+                                        고른 참석자(또는 단체)에게 사진이 붙습니다. 사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
+                                    </p>
+                                </>
+                            )}
+                        </div>
                     </form>
                 </div>
 
@@ -293,9 +567,10 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                         <button
                             type="submit"
                             form="lecture-form"
-                            className="flex-[2] py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 transition-all shadow-lg shadow-slate-900/20 active:scale-[0.98]"
+                            disabled={saving}
+                            className="flex-[2] py-2.5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-slate-800 transition-all shadow-lg shadow-slate-900/20 active:scale-[0.98] disabled:opacity-60"
                         >
-                            {existingLecture ? '수정 완료' : '등록하기'}
+                            {saving ? '저장 중...' : existingLecture ? '수정 완료' : '등록하기'}
                         </button>
                     </div>
                 </div>

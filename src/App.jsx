@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { LectureProvider } from './context/LectureContext';
 import CalendarView from './components/CalendarView';
 import ListView from './components/ListView';
@@ -72,6 +72,7 @@ function App() {
 
         {isFormOpen && (
           <LectureForm
+            key={editingLecture ? `edit-${editingLecture.id}` : `new-${selectedDate}`}
             selectedDate={selectedDate}
             existingLecture={editingLecture}
             onClose={closeForm}

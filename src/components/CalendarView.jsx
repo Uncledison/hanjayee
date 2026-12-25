@@ -1,8 +1,8 @@
 import { useState, useRef } from 'react';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameMonth, isSameDay, addMonths, subMonths, getDay } from 'date-fns';
+import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, getDay } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight, Plus, X, Clock, MapPin } from 'lucide-react';
-import { useLecture } from '../context/LectureContext';
+import { ChevronLeft, ChevronRight, Plus, X, Clock, MapPin, Camera } from 'lucide-react';
+import { useLecture } from '../context/useLecture';
 import LectureForm from './LectureForm';
 
 const CalendarView = ({ onOpenForm, onEdit }) => {
@@ -11,7 +11,10 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
     const touchStartRef = useRef({ x: 0, y: 0 });
     const justSwipedRef = useRef(false);
 
-    const { getLecturesByDate } = useLecture();
+    const { getLecturesByDate, getPhotosForLecture } = useLecture();
+
+    const getDatePhotoCount = (dateStr) =>
+        getLecturesByDate(dateStr).reduce((sum, l) => sum + getPhotosForLecture(l.id).length, 0);
 
     const handleTouchStart = (e) => {
         if (e.touches.length !== 1) return;
@@ -120,6 +123,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                     const isToday = isSameDay(date, new Date());
                     const dateStr = format(date, 'yyyy-MM-dd');
                     const hasLecture = getLecturesByDate(dateStr).length > 0;
+                    const photoCount = getDatePhotoCount(dateStr);
 
                     return (
                         <div
@@ -138,6 +142,14 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                             <span className={`text-base font-medium z-10 ${isToday ? 'font-bold' : ''}`}>
                                 {format(date, 'd')}
                             </span>
+                            {photoCount > 0 && (
+                                <span
+                                    aria-label={`사진 ${photoCount}장`}
+                                    className={`absolute top-1 right-1 z-10 flex items-center gap-0.5 text-[9px] font-bold leading-none ${isToday ? 'text-white/90' : 'text-sky-500'}`}
+                                >
+                                    <Camera size={10} />
+                                </span>
+                            )}
                             {getDayContent(date)}
                         </div>
                     );
@@ -194,6 +206,12 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                                         <span className="inline-flex items-center px-2 py-0.5 text-xs font-semibold rounded-md bg-indigo-100 text-indigo-700">
                                             {lecture.category || '교육'}
                                         </span>
+                                        {getPhotosForLecture(lecture.id).length > 0 && (
+                                            <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-sky-600">
+                                                <Camera size={12} />
+                                                {getPhotosForLecture(lecture.id).length}
+                                            </span>
+                                        )}
                                         <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
                                             <Clock size={12} />
                                             {lecture.startTime} ~ {lecture.endTime}
