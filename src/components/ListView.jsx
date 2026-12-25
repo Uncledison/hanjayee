@@ -1,14 +1,15 @@
 import { useMemo, useState, useEffect } from 'react';
 import { format, parseISO } from 'date-fns';
 import { ko } from 'date-fns/locale';
-import { FileDown, MapPin, Users, Clock, Pen, Trash2, ArrowUp } from 'lucide-react';
-import { useLecture } from '../context/LectureContext';
+import { FileDown, MapPin, Users, Clock, Pen, Trash2, ArrowUp, Camera } from 'lucide-react';
+import { useLecture } from '../context/useLecture';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { downloadHwpxFile } from '../utils/hwpxGenerator';
 
 const ListView = ({ onEdit }) => {
-    const { lectures, deleteLecture } = useLecture();
+    const { lectures, deleteLecture, getPhotosForLecture } = useLecture();
     const [showScrollTop, setShowScrollTop] = useState(false);
+    const [exportingHwpx, setExportingHwpx] = useState(false);
 
     useEffect(() => {
         const onScroll = () => {
@@ -35,6 +36,16 @@ const ListView = ({ onEdit }) => {
 
     const getCategory = (l) => l.category || '교육';
 
+    const handleHwpxDownload = async () => {
+        if (exportingHwpx) return;
+        setExportingHwpx(true);
+        try {
+            await downloadHwpxFile(lectures, getPhotosForLecture);
+        } finally {
+            setExportingHwpx(false);
+        }
+    };
+
     const handleDelete = (id) => {
         if (window.confirm('정말 이 강의를 삭제하시겠습니까?')) {
             deleteLecture(id);
@@ -56,10 +67,11 @@ const ListView = ({ onEdit }) => {
                 <span className="text-sm text-slate-500 font-medium">총 {lectures.length}건</span>
                 <div className="flex items-center gap-2">
                     <button
-                        onClick={() => downloadHwpxFile(lectures)}
-                        className="text-sm bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-600/20 font-medium"
+                        onClick={handleHwpxDownload}
+                        disabled={exportingHwpx}
+                        className="text-sm bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-600/20 font-medium disabled:opacity-60"
                     >
-                        <FileDown size={14} /> 한글 출력
+                        <FileDown size={14} /> {exportingHwpx ? '생성 중...' : '한글 출력'}
                     </button>
                     <button
                         onClick={() => downloadWordFile(lectures)}
@@ -106,6 +118,15 @@ const ListView = ({ onEdit }) => {
                                                         }`}>
                                                         {getCategory(lecture)}
                                                     </span>
+                                                    {getPhotosForLecture(lecture.id).length > 0 && (
+                                                        <span
+                                                            aria-label={`사진 ${getPhotosForLecture(lecture.id).length}장`}
+                                                            className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-sky-50 text-sky-600 border border-sky-100"
+                                                        >
+                                                            <Camera size={11} />
+                                                            {getPhotosForLecture(lecture.id).length}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
                                                     <Clock size={12} />
