@@ -6,7 +6,7 @@ import { useLecture } from '../context/useLecture';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { downloadHwpxFile } from '../utils/hwpxGenerator';
 
-const ListView = ({ onEdit }) => {
+const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
     const { lectures, deleteLecture, getPhotosForLecture } = useLecture();
     const [showScrollTop, setShowScrollTop] = useState(false);
     const [exportingHwpx, setExportingHwpx] = useState(false);
@@ -40,7 +40,10 @@ const ListView = ({ onEdit }) => {
         if (exportingHwpx) return;
         setExportingHwpx(true);
         try {
-            await downloadHwpxFile(lectures, getPhotosForLecture);
+            await downloadHwpxFile(lectures, getPhotosForLecture, {
+                reportSettings,
+                heritagePhotos,
+            });
         } finally {
             setExportingHwpx(false);
         }
