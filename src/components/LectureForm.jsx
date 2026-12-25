@@ -13,8 +13,24 @@ const FIXED_ATTENDEES = [
 
 const DEFAULT_LOCATION = '가곡전수소';
 const CATEGORIES = ['교육', '전체모임', '전수발표회'];
-// 사진 대상 칩: null = 단체 사진
+// 사진 대상: null = 단체 사진
 const GROUP_TARGET = '__group__';
+const GROUP_LABEL = '단체 사진';
+
+// 상단 참석자 제목 줄의 2칸 세그먼트 토글: 이름만 체크 ↔ 누르면 바로 카메라
+const CAPTURE_MODE_KEY = 'hanjayee_photo_capture_mode';
+const CAPTURE_MODE_NAME = 'name';
+const CAPTURE_MODE_INSTANT = 'instant';
+
+const readCaptureMode = () => {
+    try {
+        return window.localStorage.getItem(CAPTURE_MODE_KEY) === CAPTURE_MODE_INSTANT
+            ? CAPTURE_MODE_INSTANT
+            : CAPTURE_MODE_NAME;
+    } catch {
+        return CAPTURE_MODE_NAME;
+    }
+};
 
 const parseCustomAttendees = (text) =>
     String(text || '')
@@ -25,11 +41,10 @@ const parseCustomAttendees = (text) =>
 // 참석자 이름을 한국어 ㄱㄴㄷ 순으로 정렬
 const sortAttendeesKo = (names) => [...names].sort((a, b) => a.localeCompare(b, 'ko'));
 
-// 사진 대상 기본값: 아직 사진(기존+대기, 삭제 예정 제외)이 0장인 첫 참석자,
-// 모두 1장 이상이면 첫 참석자, 참석자가 없으면 단체 사진.
-const pickDefaultPhotoTarget = (sortedPeople, countForName) => {
-    if (sortedPeople.length === 0) return GROUP_TARGET;
-    return sortedPeople.find((name) => countForName(name) === 0) ?? sortedPeople[0];
+// 숨김 파일 input을 대상(참석자 이름·단체)별로 한 개씩 보관하는 ref map 등록 함수
+const registerInputRef = (mapRef, key) => (el) => {
+    if (el) mapRef.current.set(key, el);
+    else mapRef.current.delete(key);
 };
 
 const buildInitialForm = (existingLecture, selectedDate) => {
@@ -78,6 +93,8 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
     } = useLecture();
 
     const [formData, setFormData] = useState(() => buildInitialForm(existingLecture, selectedDate));
+    // 추가 참석자 입력창에 쳐 놓은 글자([+ 추가]로 목록에 넣기 전 초안)
+    const [addInput, setAddInput] = useState('');
     const [isLocationCustom, setIsLocationCustom] = useState(
         () => !!existingLecture && (existingLecture.location || '') !== DEFAULT_LOCATION
     );
@@ -86,14 +103,20 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
     );
 
     // --- 사진 상태 -----------------------------------------------------------
+    // 마지막 촬영 모드 선택은 기기에 기억한다. (기본값: 이름만)
+    const [captureMode, setCaptureMode] = useState(readCaptureMode);
     const existingPhotos = existingLecture ? getPhotosForLecture(existingLecture.id) : [];
     const [removedIds, setRemovedIds] = useState(() => new Set());
     const [pendingPhotos, setPendingPhotos] = useState([]); // { key, blob, previewUrl, attendeeName }
-    // null = 아직 직접 고르지 않음(기본값 자동 계산). GROUP_TARGET = 단체 사진을 직접 고름.
-    const [photoTarget, setPhotoTarget] = useState(null);
-    const [manualGroup, setManualGroup] = useState(false);
     const [compressingCount, setCompressingCount] = useState(0);
     const [saving, setSaving] = useState(false);
+
+    // 사람(또는 단체)마다 전용 숨김 input 1쌍 — 어느 줄을 누르든 100% 그 사람에게만 저장된다.
+    const cameraInputRefs = useRef(new Map());
+    const albumInputRefs = useRef(new Map());
+    // 추가 참석자 [+ 추가]와 동시에 여는 카메라 input (새 사람은 아직 카드가 없으므로 공용 1개)
+    const newAttendeeCameraRef = useRef(null);
+    const pendingNewTargetRef = useRef(null);
 
     const pendingRef = useRef([]);
     useEffect(() => {
@@ -111,26 +134,28 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
 
     const activeExistingPhotos = existingPhotos.filter((p) => !removedIds.has(p.id));
     const removedPhotos = existingPhotos.filter((p) => removedIds.has(p.id));
-
-    const countForTarget = (target) => {
-        const match = (name) => (target === GROUP_TARGET ? !name : name === target);
-        return (
-            activeExistingPhotos.filter((p) => match(p.attendee_name || '')).length +
-            pendingPhotos.filter((p) => match(p.attendeeName || '')).length
-        );
-    };
-
-    // 참석자 ㄱㄴㄷ 순 기준의 기본 선택: 사진이 아직 없는 첫 참석자
-    const defaultPhotoTarget = pickDefaultPhotoTarget(sortedPeople, countForTarget);
-    // 수동으로 '단체 사진'을 골랐으면 유지, 고른 이름이 사라졌으면 기본값으로 자동 갱신
-    const effectiveTarget =
-        manualGroup && photoTarget === GROUP_TARGET
-            ? GROUP_TARGET
-            : photoTarget && sortedPeople.includes(photoTarget)
-              ? photoTarget
-              : defaultPhotoTarget;
-
     const totalPhotoCount = activeExistingPhotos.length + pendingPhotos.length;
+
+    const matchesTarget = (target, attendeeName) =>
+        target === GROUP_TARGET ? !attendeeName : attendeeName === target;
+
+    const existingPhotosFor = (target) =>
+        existingPhotos.filter((p) => matchesTarget(target, p.attendee_name || ''));
+    const pendingPhotosFor = (target) =>
+        pendingPhotos.filter((p) => matchesTarget(target, p.attendeeName || ''));
+    // 사진 장수: 기존(삭제 예정 제외) + 저장 대기
+    const countForTarget = (target) =>
+        activeExistingPhotos.filter((p) => matchesTarget(target, p.attendee_name || '')).length +
+        pendingPhotosFor(target).length;
+
+    const changeCaptureMode = (mode) => {
+        setCaptureMode(mode);
+        try {
+            window.localStorage.setItem(CAPTURE_MODE_KEY, mode);
+        } catch {
+            // localStorage를 못 쓰는 환경이면 이번 화면에서만 유지
+        }
+    };
 
     const handleAttendeeToggle = (name) => {
         setFormData((prev) => {
@@ -142,20 +167,44 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                     : [...prev.attendees, name],
             };
         });
+        // 체크를 해제하면 아직 저장하지 않은 '저장 대기' 사진도 함께 뺀다
+        // (선택 해제된 이름에 보이지 않는 사진이 남아 저장되는 일을 막는다)
+        if (formData.attendees.includes(name)) {
+            const drop = pendingPhotos.filter((p) => p.attendeeName === name);
+            if (drop.length > 0) {
+                drop.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+                setPendingPhotos((prev) => prev.filter((p) => p.attendeeName !== name));
+            }
+        }
     };
 
-    const handlePhotoTargetSelect = (value) => {
-        setPhotoTarget(value);
-        setManualGroup(value === GROUP_TARGET);
+    // 이름 그리드 버튼 클릭:
+    //  · '바로 촬영' 모드에서 아직 선택되지 않은 이름 → 체크 + 그 사람 전용 camera input을 즉시 연다
+    //    (모바일 브라우저 제스처 제약을 피하려고 onClick 안에서 동기적으로 .click() 호출)
+    //  · 이미 체크된 이름을 다시 누르면 → 체크 해제만 (카메라 안 열림)
+    //  · '이름만' 모드 → 체크/해제만
+    const handleAttendeeClick = (name) => {
+        const alreadySelected = formData.attendees.includes(name);
+        handleAttendeeToggle(name);
+        if (captureMode === CAPTURE_MODE_INSTANT && !alreadySelected) {
+            cameraInputRefs.current.get(name)?.click();
+        }
     };
 
-    const handlePhotoFiles = async (e) => {
+    const openCamera = (target) => {
+        cameraInputRefs.current.get(target)?.click();
+    };
+
+    const openAlbum = (target) => {
+        albumInputRefs.current.get(target)?.click();
+    };
+
+    // 사진 파일 → 압축 → 그 대상(사람 또는 단체)의 '저장 대기'로 붙인다.
+    const handlePhotoFiles = async (e, target) => {
         const files = Array.from(e.target.files || []);
         e.target.value = ''; // 같은 파일을 다시 골라도 동작하도록 초기화
-        if (files.length === 0) return;
+        if (files.length === 0 || !target) return;
 
-        const target = effectiveTarget;
-        const addedNames = [];
         setCompressingCount((c) => c + files.length);
         for (const file of files) {
             try {
@@ -171,26 +220,48 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                         attendeeName: target === GROUP_TARGET ? null : target,
                     },
                 ]);
-                addedNames.push(target === GROUP_TARGET ? null : target);
             } catch (err) {
                 alert(err?.message || '사진을 추가하지 못했습니다.');
             } finally {
                 setCompressingCount((c) => Math.max(0, c - 1));
             }
         }
+    };
 
-        // 참석자에게 사진을 올렸으면, 아직 사진(기존+대기)이 0장인 다음 참석자(ㄱㄴㄷ 순)로 자동 이동.
-        // '단체 사진'에 올릴 때는 여러 장을 연달아 올릴 수 있게 그대로 둔다.
-        if (addedNames.length > 0 && target !== GROUP_TARGET) {
-            const pendingAfter = [...pendingPhotos, ...addedNames.map((name) => ({ attendeeName: name }))];
-            const countAfter = (name) =>
-                activeExistingPhotos.filter((p) => (p.attendee_name || '') === name).length +
-                pendingAfter.filter((p) => (p.attendeeName || '') === name).length;
-            const idx = sortedPeople.indexOf(target);
-            const ordered = idx >= 0 ? [...sortedPeople.slice(idx + 1), ...sortedPeople.slice(0, idx)] : sortedPeople;
-            const next = ordered.find((name) => name !== target && countAfter(name) === 0);
-            setPhotoTarget(next ?? target);
-            setManualGroup(false);
+    // 새 참석자 카메라 input: [+ 추가] 때 기억해 둔 이름에게 저장
+    const handleNewAttendeeCameraFiles = (e) => {
+        const target = pendingNewTargetRef.current;
+        pendingNewTargetRef.current = null;
+        if (target) handlePhotoFiles(e, target);
+    };
+
+    // 입력한 이름들을 참석자 목록에 반영: 고정 참석자는 그리드 체크, 나머지는 추가 참석자 목록에 더한다.
+    const mergeAddedNames = (base, names) => {
+        const fixedNames = names.filter((n) => FIXED_ATTENDEES.includes(n));
+        const customNames = names.filter((n) => !FIXED_ATTENDEES.includes(n));
+        return {
+            attendees: [...new Set([...base.attendees, ...fixedNames])],
+            customAttendees: [...new Set([...parseCustomAttendees(base.customAttendees), ...customNames])].join(', '),
+        };
+    };
+
+    // 추가 참석자 [+ 추가] / Enter:
+    //  · 입력한 이름(쉼표 구분)을 참석자 목록에 넣고 입력창을 비운다.
+    //    고정 참석자 이름을 직접 쳤으면 그리드에서 체크하고, 나머지는 추가 참석자 목록에 더한다.
+    //  · '바로 촬영' 모드에서 단일 이름(쉼표 없음)이면 그 사람 전용 카메라를 바로 연다.
+    //    (쉼표로 여러 명을 넣으면 각자 체크 목록에만 추가하고 카메라는 열지 않는다.)
+    const handleAddCustomAttendees = () => {
+        const raw = addInput || '';
+        const names = [...new Set(parseCustomAttendees(raw))];
+        if (names.length === 0) return;
+
+        setFormData((prev) => ({ ...prev, ...mergeAddedNames(prev, names) }));
+        setAddInput('');
+
+        const isSingleName = names.length === 1 && !raw.includes(',');
+        if (captureMode === CAPTURE_MODE_INSTANT && isSingleName) {
+            pendingNewTargetRef.current = names[0];
+            newAttendeeCameraRef.current?.click(); // 같은 클릭 제스처 안에서 동기 호출
         }
     };
 
@@ -216,14 +287,17 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         if (saving) return;
 
         // Create a clean object with only database fields
+        // ([+ 추가]를 누르지 않은 입력창 글자가 있으면 저장할 때 함께 반영한다)
+        const pendingAdd = [...new Set(parseCustomAttendees(addInput))];
+        const merged = pendingAdd.length > 0 ? mergeAddedNames(formData, pendingAdd) : formData;
         const dataToSave = {
             date: formData.date,
             startTime: formData.startTime,
             endTime: formData.endTime,
             location: isLocationCustom ? formData.locationCustom : DEFAULT_LOCATION,
             category: isCategoryCustom ? formData.categoryCustom : formData.category,
-            attendees: formData.attendees,
-            customAttendees: formData.customAttendees || '',
+            attendees: merged.attendees,
+            customAttendees: merged.customAttendees || '',
             content: formData.content || '',
         };
 
@@ -267,9 +341,18 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         return failed.length;
     };
 
-    const photoChips = [
-        { value: GROUP_TARGET, label: '단체 사진' },
+    // 숨김 파일 input은 이름 그리드의 모든 참석자 + 추가 참석자 + 단체를 하나씩 덮는다.
+    const photoTargetOptions = [
+        ...Array.from(new Set([...FIXED_ATTENDEES, ...sortedPeople])).map((name) => ({
+            value: name,
+            label: name,
+        })),
+        { value: GROUP_TARGET, label: GROUP_LABEL },
+    ];
+    // 사진 카드: 선택된 참석자(ㄱㄴㄷ) + 단체 사진
+    const photoCards = [
         ...sortedPeople.map((name) => ({ value: name, label: name })),
+        { value: GROUP_TARGET, label: GROUP_LABEL },
     ];
 
     return (
@@ -413,57 +496,109 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
 
                         {/* Attendees Section */}
                         <div>
-                            <div className="flex justify-between items-center mb-1.5">
+                            <div className="flex justify-between items-center mb-1.5 gap-2">
                                 <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide">참석자</label>
-                                <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                                    {formData.attendees.length}명
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                    {/* [ 이름만 | 바로 촬영 ] 2칸 세그먼트 토글 */}
+                                    <div
+                                        role="group"
+                                        aria-label="사진 촬영 모드"
+                                        data-capture-toggle
+                                        className="inline-flex items-center rounded-lg bg-slate-100 border border-slate-200 p-0.5"
+                                    >
+                                        <button
+                                            type="button"
+                                            data-capture-mode={CAPTURE_MODE_NAME}
+                                            aria-pressed={captureMode === CAPTURE_MODE_NAME}
+                                            onClick={() => changeCaptureMode(CAPTURE_MODE_NAME)}
+                                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold leading-4 transition-all ${
+                                                captureMode === CAPTURE_MODE_NAME
+                                                    ? 'bg-white text-slate-900 shadow-sm'
+                                                    : 'text-slate-500 hover:text-slate-700'
+                                            }`}
+                                        >
+                                            이름만
+                                        </button>
+                                        <button
+                                            type="button"
+                                            data-capture-mode={CAPTURE_MODE_INSTANT}
+                                            aria-pressed={captureMode === CAPTURE_MODE_INSTANT}
+                                            onClick={() => changeCaptureMode(CAPTURE_MODE_INSTANT)}
+                                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold leading-4 transition-all ${
+                                                captureMode === CAPTURE_MODE_INSTANT
+                                                    ? 'bg-white text-indigo-600 shadow-sm'
+                                                    : 'text-slate-500 hover:text-slate-700'
+                                            }`}
+                                        >
+                                            바로 촬영
+                                        </button>
+                                    </div>
+                                    <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                                        {sortedPeople.length}명
+                                    </span>
+                                </div>
                             </div>
                             <div className="grid grid-cols-4 gap-1.5">
-                                {FIXED_ATTENDEES.map(name => (
-                                    <button
-                                        key={name}
-                                        type="button"
-                                        onClick={() => handleAttendeeToggle(name)}
-                                        className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium truncate ${formData.attendees.includes(name)
-                                            ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
-                                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-                                            }`}
-                                    >
-                                        {name}
-                                    </button>
-                                ))}
+                                {FIXED_ATTENDEES.map(name => {
+                                    const selected = formData.attendees.includes(name);
+                                    // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 선택된 참석자에만 작은 카메라 표시
+                                    const showPhotoBadge = selected && countForTarget(name) > 0;
+                                    return (
+                                        <button
+                                            key={name}
+                                            type="button"
+                                            data-attendee={name}
+                                            data-has-photo={showPhotoBadge ? 'true' : 'false'}
+                                            aria-pressed={selected}
+                                            onClick={() => handleAttendeeClick(name)}
+                                            className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-0.5 min-w-0 ${selected
+                                                ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
+                                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                                                }`}
+                                        >
+                                            <span className="truncate">{name}</span>
+                                            {showPhotoBadge && (
+                                                <Camera size={11} data-photo-badge className={`shrink-0 ${selected ? 'text-indigo-200' : 'text-indigo-500'}`} />
+                                            )}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </div>
 
+                        {/* 추가 참석자 */}
                         <div>
-                            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">추가 참석자</label>
-                            <input
-                                type="text"
-                                placeholder="이름 입력 (쉼표로 구분)"
-                                value={formData.customAttendees}
-                                onChange={e => setFormData({ ...formData, customAttendees: e.target.value })}
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none placeholder:text-slate-400"
-                            />
+                            <label htmlFor="custom-attendees-input" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">추가 참석자</label>
+                            <div className="flex gap-1.5">
+                                <input
+                                    id="custom-attendees-input"
+                                    type="text"
+                                    placeholder="이름 입력 (쉼표로 구분)"
+                                    value={addInput}
+                                    onChange={e => setAddInput(e.target.value)}
+                                    onKeyDown={e => {
+                                        if (e.key !== 'Enter') return;
+                                        e.preventDefault(); // 폼 제출 대신 추가
+                                        if (!e.nativeEvent.isComposing) handleAddCustomAttendees();
+                                    }}
+                                    className="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none placeholder:text-slate-400"
+                                />
+                                <button
+                                    type="button"
+                                    aria-label="추가 참석자 추가"
+                                    onClick={handleAddCustomAttendees}
+                                    className="shrink-0 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 active:scale-95 transition-all whitespace-nowrap"
+                                >
+                                    + 추가
+                                </button>
+                            </div>
                         </div>
 
-                        {/* Content Section */}
-                        <div>
-                            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">메모</label>
-                            <textarea
-                                rows={2}
-                                placeholder="강습 내용 (선택사항)"
-                                value={formData.content}
-                                onChange={e => setFormData({ ...formData, content: e.target.value })}
-                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none resize-none placeholder:text-slate-400"
-                            />
-                        </div>
-
-                        {/* Photos Section */}
+                        {/* Photos Section — 선택된 참석자(및 단체)마다 전용 촬영/앨범 카드 */}
                         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                             <div className="flex items-center justify-between">
                                 <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-                                    <Camera size={13} /> 사진
+                                    <Camera size={13} /> 사진 · 선택된 참석자 ({sortedPeople.length})
                                 </label>
                                 <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
                                     {totalPhotoCount}장
@@ -480,120 +615,135 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                 </p>
                             ) : (
                                 <>
-                                    {/* 사진 대상 칩: 단체 사진 + 참석자별 */}
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {photoChips.map((chip) => {
-                                            const count = countForTarget(chip.value);
-                                            const selected = effectiveTarget === chip.value;
+                                    {sortedPeople.length === 0 && (
+                                        <p className="text-[11px] text-slate-400">
+                                            참석자를 선택하면 사람별 촬영 카드가 생겨요.
+                                        </p>
+                                    )}
+
+                                    {/* 사람별 전용 카드: 왼쪽 이름·썸네일, 오른쪽 [촬영] [앨범] */}
+                                    <div className="space-y-1.5">
+                                        {photoCards.map((card) => {
+                                            const cardExisting = existingPhotosFor(card.value);
+                                            const cardActive = cardExisting.filter((p) => !removedIds.has(p.id));
+                                            const cardRemoved = cardExisting.filter((p) => removedIds.has(p.id));
+                                            const cardPending = pendingPhotosFor(card.value);
+                                            const cardCount = cardActive.length + cardPending.length;
+                                            const hasAnyPhoto = cardExisting.length + cardPending.length > 0;
                                             return (
-                                                <button
-                                                    key={chip.value}
-                                                    type="button"
-                                                    aria-pressed={selected}
-                                                    onClick={() => handlePhotoTargetSelect(chip.value)}
-                                                    className={`px-2.5 py-1 text-[11px] rounded-full border font-medium transition-all ${selected
-                                                        ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
-                                                        : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
-                                                        }`}
+                                                <div
+                                                    key={card.value}
+                                                    data-photo-card={card.label}
+                                                    className="rounded-xl border border-slate-200 bg-white px-2.5 py-2"
                                                 >
-                                                    {chip.label}
-                                                    {count > 0 && (
-                                                        <span className={`ml-1 ${selected ? 'text-indigo-100' : 'text-indigo-500'}`}>
-                                                            {count}
-                                                        </span>
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="min-w-0 flex items-center gap-1.5">
+                                                            <span className="text-[13px] font-semibold text-slate-800 truncate">{card.label}</span>
+                                                            {cardCount > 0 && (
+                                                                <span
+                                                                    data-photo-count={cardCount}
+                                                                    className="shrink-0 text-[10px] font-bold text-indigo-600 bg-indigo-50 rounded-full px-1.5 py-0.5 leading-none"
+                                                                >
+                                                                    {cardCount}장
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex items-center gap-1 shrink-0">
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`${card.label} 촬영`}
+                                                                onClick={() => openCamera(card.value)}
+                                                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 active:scale-95 transition-all"
+                                                            >
+                                                                <Camera size={12} /> 촬영
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                aria-label={`${card.label} 앨범`}
+                                                                onClick={() => openAlbum(card.value)}
+                                                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 text-[11px] font-semibold hover:border-indigo-300 hover:text-indigo-600 active:scale-95 transition-all"
+                                                            >
+                                                                <ImagePlus size={12} /> 앨범
+                                                            </button>
+                                                        </div>
+                                                    </div>
+
+                                                    {hasAnyPhoto && (
+                                                        <div className="flex flex-wrap gap-1.5 mt-2">
+                                                            {cardActive.map((photo) => (
+                                                                <div
+                                                                    key={photo.id}
+                                                                    data-existing-photo={photo.id}
+                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200"
+                                                                >
+                                                                    <img
+                                                                        src={photo.photo_url}
+                                                                        alt={photo.attendee_name || GROUP_LABEL}
+                                                                        className="w-full h-full object-cover"
+                                                                        loading="lazy"
+                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-label="사진 삭제"
+                                                                        onClick={() => toggleExistingRemoval(photo.id)}
+                                                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                                    >
+                                                                        <X size={10} />
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+
+                                                            {cardRemoved.map((photo) => (
+                                                                <div
+                                                                    key={photo.id}
+                                                                    data-existing-photo={photo.id}
+                                                                    data-removed="true"
+                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200 opacity-40"
+                                                                >
+                                                                    <img src={photo.photo_url} alt="" className="w-full h-full object-cover" />
+                                                                    <span className="absolute inset-x-0 bottom-0 bg-black/55 text-white text-[8px] text-center leading-3 py-0.5">
+                                                                        삭제 예정
+                                                                    </span>
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-label="사진 삭제 취소"
+                                                                        onClick={() => toggleExistingRemoval(photo.id)}
+                                                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-indigo-600 transition-colors"
+                                                                    >
+                                                                        <RotateCcw size={9} />
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+
+                                                            {cardPending.map((photo) => (
+                                                                <div
+                                                                    key={photo.key}
+                                                                    data-pending-attendee={photo.attendeeName ?? GROUP_LABEL}
+                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200 ring-2 ring-indigo-300"
+                                                                >
+                                                                    <img
+                                                                        src={photo.previewUrl}
+                                                                        alt={photo.attendeeName || GROUP_LABEL}
+                                                                        className="w-full h-full object-cover"
+                                                                    />
+                                                                    <span className="absolute inset-x-0 bottom-0 bg-indigo-600/85 text-white text-[8px] text-center leading-3 py-0.5">
+                                                                        저장 대기
+                                                                    </span>
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-label="추가한 사진 빼기"
+                                                                        onClick={() => removePendingPhoto(photo.key)}
+                                                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                                    >
+                                                                        <X size={10} />
+                                                                    </button>
+                                                                </div>
+                                                            ))}
+                                                        </div>
                                                     )}
-                                                </button>
+                                                </div>
                                             );
                                         })}
-                                    </div>
-
-                                    {/* 썸네일 + 사진 추가 타일 */}
-                                    <div className="grid grid-cols-3 gap-1.5">
-                                        {activeExistingPhotos.map((photo) => (
-                                            <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200">
-                                                <img
-                                                    src={photo.photo_url}
-                                                    alt={photo.attendee_name || '단체 사진'}
-                                                    className="w-full h-full object-cover"
-                                                    loading="lazy"
-                                                />
-                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-medium leading-none">
-                                                    {photo.attendee_name || '단체'}
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    aria-label="사진 삭제"
-                                                    onClick={() => toggleExistingRemoval(photo.id)}
-                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
-                                                >
-                                                    <X size={12} />
-                                                </button>
-                                            </div>
-                                        ))}
-
-                                        {removedPhotos.map((photo) => (
-                                            <div key={photo.id} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200 opacity-40">
-                                                <img src={photo.photo_url} alt="" className="w-full h-full object-cover" />
-                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-black/55 text-white text-[10px] font-medium leading-none">
-                                                    삭제 예정
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    aria-label="사진 삭제 취소"
-                                                    onClick={() => toggleExistingRemoval(photo.id)}
-                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-indigo-600 transition-colors"
-                                                >
-                                                    <RotateCcw size={11} />
-                                                </button>
-                                            </div>
-                                        ))}
-
-                                        {pendingPhotos.map((photo) => (
-                                            <div key={photo.key} className="relative aspect-square rounded-xl overflow-hidden bg-slate-200 ring-2 ring-indigo-300">
-                                                <img
-                                                    src={photo.previewUrl}
-                                                    alt={photo.attendeeName || '단체 사진'}
-                                                    className="w-full h-full object-cover"
-                                                />
-                                                <span className="absolute left-1 bottom-1 px-1.5 py-0.5 rounded-md bg-indigo-600/85 text-white text-[10px] font-medium leading-none">
-                                                    {photo.attendeeName || '단체'} · 저장 대기
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    aria-label="추가한 사진 빼기"
-                                                    onClick={() => removePendingPhoto(photo.key)}
-                                                    className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
-                                                >
-                                                    <X size={12} />
-                                                </button>
-                                            </div>
-                                        ))}
-
-                                        <label className="aspect-square rounded-xl border-2 border-dashed border-indigo-200 bg-white flex flex-col items-center justify-center text-indigo-600 cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 active:scale-95 transition-all">
-                                            <Camera size={20} />
-                                            <span className="text-[11px] font-semibold mt-1">사진 촬영</span>
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                capture="environment"
-                                                aria-label="사진 촬영"
-                                                className="hidden"
-                                                onChange={handlePhotoFiles}
-                                            />
-                                        </label>
-
-                                        <label className="aspect-square rounded-xl border-2 border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-slate-500 cursor-pointer hover:border-indigo-400 hover:text-indigo-600 active:scale-95 transition-all">
-                                            <ImagePlus size={20} />
-                                            <span className="text-[11px] font-semibold mt-1">앨범 선택</span>
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                multiple
-                                                aria-label="앨범 선택"
-                                                className="hidden"
-                                                onChange={handlePhotoFiles}
-                                            />
-                                        </label>
                                     </div>
 
                                     {compressingCount > 0 && (
@@ -603,10 +753,61 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                     )}
 
                                     <p className="text-[10px] leading-relaxed text-slate-400">
-                                        고른 참석자(또는 단체)에게 사진이 붙습니다. 사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
+                                        사람마다 자기 줄의 [촬영]·[앨범] 버튼에만 사진이 붙습니다. 사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
                                     </p>
+
+                                    {/* 대상별 전용 숨김 input — 어느 버튼을 눌러도 이 사람에게만 저장된다 */}
+                                    <div className="hidden" aria-hidden="true">
+                                        {photoTargetOptions.map((t) => (
+                                            <input
+                                                key={`cam-${t.value}`}
+                                                ref={registerInputRef(cameraInputRefs, t.value)}
+                                                type="file"
+                                                accept="image/*"
+                                                capture="environment"
+                                                data-photo-input="camera"
+                                                data-target={t.value}
+                                                aria-label={`${t.label} 촬영 입력`}
+                                                onChange={(e) => handlePhotoFiles(e, t.value)}
+                                            />
+                                        ))}
+                                        {photoTargetOptions.map((t) => (
+                                            <input
+                                                key={`alb-${t.value}`}
+                                                ref={registerInputRef(albumInputRefs, t.value)}
+                                                type="file"
+                                                accept="image/*"
+                                                multiple
+                                                data-photo-input="album"
+                                                data-target={t.value}
+                                                aria-label={`${t.label} 앨범 입력`}
+                                                onChange={(e) => handlePhotoFiles(e, t.value)}
+                                            />
+                                        ))}
+                                        <input
+                                            ref={newAttendeeCameraRef}
+                                            type="file"
+                                            accept="image/*"
+                                            capture="environment"
+                                            data-photo-input="camera-new"
+                                            aria-label="새 참석자 촬영 입력"
+                                            onChange={handleNewAttendeeCameraFiles}
+                                        />
+                                    </div>
                                 </>
                             )}
+                        </div>
+
+                        {/* Content Section */}
+                        <div>
+                            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">메모</label>
+                            <textarea
+                                rows={2}
+                                placeholder="강습 내용 (선택사항)"
+                                value={formData.content}
+                                onChange={e => setFormData({ ...formData, content: e.target.value })}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none resize-none placeholder:text-slate-400"
+                            />
                         </div>
                     </form>
                 </div>
