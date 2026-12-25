@@ -1,4 +1,5 @@
 import { format, parseISO } from 'date-fns';
+import { resolvePartTitles } from './reportSettings';
 
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
@@ -38,7 +39,6 @@ const PHOTO_MAX_W = 37000; // 약 130.5mm (본문 폭 42520 안)
 const PHOTO_MAX_H = 23000; // 약 81.1mm (빈 줄 자리를 위해 24000 → 23000)
 const PHOTO_PER_PAGE = 2; // 한 쪽에 딱 2장 (강제 쪽 나눔)
 const PHOTO_SHEET_BODY_LIMIT = 62000; // A4 본문의 안전 높이 (hu)
-const PHOTO_PAGE_TITLE = '전수장학생 사진';
 const PHOTO_TITLE_VERT = 1600; // 제목 16pt
 const PHOTO_DATE_VERT = 1200; // 날짜 12pt
 const PHOTO_CAPTION_VERT = 1000; // 캡션 글자 10pt
@@ -731,7 +731,7 @@ const buildPhotoCaptionParagraph = (alloc, caption) => (
 //   · 그 사진 앞에 새 날짜 문단이 있으면 그 날짜 문단에,
 //   · 같은 날짜가 이어지면 그 사진 문단에
 // pageBreak="1"을 걸어 강제로 다음 쪽을 시작한다.
-const buildPhotoSheetXml = (dateGroups, alloc) => {
+const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
     let xml = '';
     let photosOnPage = 0;
 
@@ -740,7 +740,7 @@ const buildPhotoSheetXml = (dateGroups, alloc) => {
         if (groupIndex === 0) {
             xml +=
                 `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_TITLE_PARA}" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
-                `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(PHOTO_PAGE_TITLE)}</hp:t></hp:run>` +
+                `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(titleText)}</hp:t></hp:run>` +
                 buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_TITLE_SPACING }) +
                 '</hp:p>';
         }
@@ -782,7 +782,57 @@ const buildPhotoSheetXml = (dateGroups, alloc) => {
     return xml;
 };
 
-export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
+// 3부 · 전승사진 — 메모리(Blob)에 있는 JPEG 사진 바이트와 픽셀 크기를 읽는다.
+const loadHeritageAsset = async (blob) => {
+    const mime = String(blob.type || '').toLowerCase();
+    let bytes = new Uint8Array(await blob.arrayBuffer());
+    const decoded = await decodeImage(blob);
+    let pixW = decoded ? decoded.w : 0;
+    let pixH = decoded ? decoded.h : 0;
+    const isJpeg = bytes.length > 2 && bytes[0] === 0xff && bytes[1] === 0xd8;
+    if (decoded && !isJpeg) {
+        const jpg = await canvasToJpegBytes(decoded.src, pixW, pixH);
+        if (!jpg) {
+            decoded.close();
+            throw new Error(`JPEG로 변환할 수 없는 사진 형식: ${mime || 'unknown'}`);
+        }
+        bytes = jpg;
+    }
+    if (decoded) decoded.close();
+    if (!pixW || !pixH) {
+        const parsed = readJpegSize(bytes);
+        if (parsed) {
+            pixW = parsed.w;
+            pixH = parsed.h;
+        }
+    }
+    if (!pixW || !pixH) {
+        pixW = 1200;
+        pixH = 900;
+    }
+    return { bytes, pixW, pixH };
+};
+
+const normalizeHeritageDate = (value) => {
+    const s = String(value || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const parsed = new Date(s);
+    return Number.isNaN(parsed.getTime()) ? format(new Date(), 'yyyy-MM-dd') : format(parsed, 'yyyy-MM-dd');
+};
+
+// 쪽 번호 꼬리말 — 1·2·3부 모든 쪽 아래 가운데에 자동 쪽 번호(1, 2, 3…).
+// rhwp 0.8.7 이 실제로 렌더하는 OWPML 표준 필드(hp:autoNum numType="PAGE")를
+// 가운데 정렬(paraPr 1) 꼬리말 문단에 둔다. 꼬리말 문단 id 는 본문과 겹치지 않게 따로 받는다.
+const PAGE_NUMBER_PARA = 1;
+const buildPageNumberFooterXml = (paraId) =>
+    '<hp:run charPrIDRef="0"><hp:ctrl><hp:footer id="0" applyPageType="BOTH">' +
+    '<hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">' +
+    `<hp:p id="${paraId}" paraPrIDRef="${PAGE_NUMBER_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    '<hp:run charPrIDRef="0"><hp:ctrl><hp:autoNum num="1" numType="PAGE"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl></hp:run>' +
+    buildLinesegXml({ vertsize: 1000, baseline: 850, horzsize: TOTAL_WIDTH, spacing: 600 }) +
+    '</hp:p></hp:subList></hp:footer></hp:ctrl></hp:run>';
+
+export const generateHwpxDocument = async (lectures, photosByLecture = {}, options = {}) => {
     if (!lectures || lectures.length === 0) {
         alert('데이터가 없습니다.');
         return null;
@@ -984,8 +1034,15 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
     const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
     // -----------------------------------------------------------------------
-    // 2부 · 전수장학생 사진 페이지 준비 (사진이 1장 이상 있을 때만 추가)
+    // 2부 · 전수장학생 사진 + 3부 · 전승사진 페이지 준비
+    //   · 2부: 강의(일정)에 연결된 사진 — 1장 이상일 때만
+    //   · 3부: 설정 모달에서 넣은 전승사진 — 1장 이상일 때만, 새 쪽에서 시작
+    //   두 부 모두 같은 제목·날짜·빈 줄·사진·캡션 규격, 쪽당 2장 강제 나눔,
+    //   같은 BinData 번호(image1, image2…)를 이어서 쓴다.
     // -----------------------------------------------------------------------
+    const titles = resolvePartTitles(options.reportSettings);
+    const heritagePhotos = Array.isArray(options.heritagePhotos) ? options.heritagePhotos : [];
+
     const photoEntries = [];
     sortedLectures.forEach((lecture) => {
         (getPhotos(lecture.id) || []).forEach((photo) => {
@@ -997,7 +1054,30 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
     const binDataEntries = [];
     const photoManifestItems = [];
     let photoPreviewText = '';
+    let binSeq = 0;
+    const registerPhotoAsset = (entry) => {
+        binSeq += 1;
+        entry.itemId = `image${binSeq}`;
+        entry.fileName = `img_${String(binSeq).padStart(3, '0')}.jpg`;
+        binDataEntries.push({ name: `BinData/${entry.fileName}`, content: entry.bytes });
+        photoManifestItems.push(
+            `<opf:item id="${entry.itemId}" href="BinData/${entry.fileName}" media-type="image/jpeg" isEmbeded="1"/>`
+        );
+    };
 
+    // 1부에서 이미 쓴 문단 id 다음부터 이어서 부여한다 (2부 → 3부 → 꼬리말 순서)
+    const alloc = {
+        pId,
+        picId: 0,
+        nextPid() {
+            return this.pId++;
+        },
+        nextPic() {
+            return this.picId++;
+        },
+    };
+
+    // --- 2부 · 전수장학생 사진 ------------------------------------------------
     if (photoEntries.length > 0) {
         const prepared = await Promise.all(
             photoEntries.map(async (entry) => {
@@ -1025,16 +1105,8 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
             })
         );
 
-        let seq = 0;
         prepared.forEach((entry) => {
-            if (!entry.ok) return;
-            seq += 1;
-            entry.itemId = `image${seq}`;
-            entry.fileName = `img_${String(seq).padStart(3, '0')}.jpg`;
-            binDataEntries.push({ name: `BinData/${entry.fileName}`, content: entry.bytes });
-            photoManifestItems.push(
-                `<opf:item id="${entry.itemId}" href="BinData/${entry.fileName}" media-type="image/jpeg" isEmbeded="1"/>`
-            );
+            if (entry.ok) registerPhotoAsset(entry);
         });
 
         const dateGroups = [];
@@ -1048,27 +1120,83 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
             dateGroups[dateIndex.get(key)].entries.push(entry);
         });
 
-        // 1부에서 이미 쓴 문단 id 다음부터 이어서 부여한다
-        const alloc = {
-            pId,
-            picId: 0,
-            nextPid() {
-                return this.pId++;
-            },
-            nextPic() {
-                return this.picId++;
-            },
-        };
-        photoSectionXml = buildPhotoSheetXml(dateGroups, alloc);
+        photoSectionXml += buildPhotoSheetXml(dateGroups, alloc, titles.part2Title);
 
         const okCount = prepared.filter((e) => e.ok).length;
-        photoPreviewText =
-            '\r\n[전수장학생 사진]\r\n' +
+        photoPreviewText +=
+            `\r\n[${titles.part2Title}]\r\n` +
             dateGroups.map((g) => `${g.date}: ${g.entries.length}장`).join('\r\n') +
             `\r\n`;
         photoPreviewText += okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`;
         photoPreviewText += '\r\n';
     }
+
+    // --- 3부 · 전승사진 -------------------------------------------------------
+    if (heritagePhotos.length > 0) {
+        const sortedHeritage = [...heritagePhotos].sort((a, b) => {
+            const da = normalizeHeritageDate(a.date);
+            const db = normalizeHeritageDate(b.date);
+            return da.localeCompare(db) || (a.order ?? 0) - (b.order ?? 0);
+        });
+
+        const preparedHeritage = await Promise.all(
+            sortedHeritage.map(async (photo) => {
+                const caption = String(photo.caption ?? '').trim() || '사진';
+                const date = normalizeHeritageDate(photo.date);
+                try {
+                    if (!photo.blob) throw new Error('사진 데이터가 없습니다.');
+                    const asset = await loadHeritageAsset(photo.blob);
+                    const { displayW, displayH } = computePhotoDisplay(asset.pixW, asset.pixH);
+                    return {
+                        ok: true,
+                        date,
+                        caption,
+                        bytes: asset.bytes,
+                        pixW: asset.pixW,
+                        pixH: asset.pixH,
+                        displayW,
+                        displayH,
+                    };
+                } catch (err) {
+                    console.warn(
+                        '전승사진을 불러오지 못해 안내 문구로 대체합니다:',
+                        photo && (photo.sourceName || photo.caption),
+                        err && err.message ? err.message : err
+                    );
+                    return { ok: false, date, caption };
+                }
+            })
+        );
+
+        preparedHeritage.forEach((entry) => {
+            if (entry.ok) registerPhotoAsset(entry);
+        });
+
+        const heritageDateGroups = [];
+        const heritageDateIndex = new Map();
+        preparedHeritage.forEach((entry) => {
+            const key = entry.date;
+            if (!heritageDateIndex.has(key)) {
+                heritageDateIndex.set(key, heritageDateGroups.length);
+                heritageDateGroups.push({ date: format(parseISO(key), 'yyyy. M. d.'), entries: [] });
+            }
+            heritageDateGroups[heritageDateIndex.get(key)].entries.push(entry);
+        });
+
+        // 3부 제목 문단은 pageBreak="1" 이라 2부가 끝난 쪽(또는 1부가 끝난 쪽) 다음 새 쪽에서 시작한다.
+        photoSectionXml += buildPhotoSheetXml(heritageDateGroups, alloc, titles.part3Title);
+
+        const okCount = preparedHeritage.filter((e) => e.ok).length;
+        photoPreviewText +=
+            `\r\n[${titles.part3Title}]\r\n` +
+            heritageDateGroups.map((g) => `${g.date}: ${g.entries.length}장`).join('\r\n') +
+            `\r\n`;
+        photoPreviewText += okCount === preparedHeritage.length ? `총 ${preparedHeritage.length}장` : `총 ${preparedHeritage.length}장 중 ${okCount}장 포함`;
+        photoPreviewText += '\r\n';
+    }
+
+    // 쪽 번호(가운데 하단) 꼬리말 — 1·2·3부 모든 쪽에 1, 2, 3… 이 찍힌다.
+    const pageNumberRunXml = buildPageNumberFooterXml(alloc.nextPid());
 
     const contentHpf =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
@@ -1101,12 +1229,13 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
 
     const previewText = `${title}\r\n${previewLines.join('\r\n')}\r\n` + photoPreviewText;
 
-    const sectionXml =
+    const sectionXml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
         `<hs:sec ${HWPX_NS}>` +
-        // 제목 문단: secPr + colPr + 제목 텍스트
+        // 제목 문단: secPr + colPr + 꼬리말(쪽 번호) + 제목 텍스트
         '<hp:p id="0" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">' +
         `<hp:run charPrIDRef="0">${buildSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>` +
+        pageNumberRunXml +
         `<hp:run charPrIDRef="2"><hp:t>${escapeXml(title)}</hp:t></hp:run>` +
         buildLinesegXml({ vertsize: 1600, baseline: 1360, horzsize: TOTAL_WIDTH }) +
         '</hp:p>' +
@@ -1125,7 +1254,8 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
         buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
         '</hp:p>' +
         photoSectionXml +
-        '</hs:sec>';
+        '</hs:sec>'
+    );
 
     return createZipBlob([
         { name: 'mimetype', content: 'application/hwp+zip' },
@@ -1142,9 +1272,9 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}) => {
     ]);
 };
 
-export const downloadHwpxFile = async (lectures, photosByLecture = {}) => {
+export const downloadHwpxFile = async (lectures, photosByLecture = {}, options = {}) => {
     try {
-        const blob = await generateHwpxDocument(lectures, photosByLecture);
+        const blob = await generateHwpxDocument(lectures, photosByLecture, options);
         if (!blob) return;
         const url = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
