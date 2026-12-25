@@ -350,9 +350,16 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         { value: GROUP_TARGET, label: GROUP_LABEL },
     ];
     // 사진 카드: 선택된 참석자(ㄱㄴㄷ) + 단체 사진
+    // · 선택된 참석자가 딱 1명이고 저장된·저장 대기 중인 단체 사진이 0장이면 '단체 사진' 카드는 숨긴다.
+    //   (참석자 0명=공연, 2명 이상, 단체 사진이 이미 1장 이상 있으면 기존처럼 보여 준다)
+    // · 삭제 예정(removedIds)인 기존 단체 사진도 세어서 카드를 유지한다 → 삭제 예정↔취소 토글을 계속 쓸 수 있다.
+    const groupPhotoCount =
+        existingPhotos.filter((p) => matchesTarget(GROUP_TARGET, p.attendee_name || '')).length +
+        pendingPhotos.filter((p) => matchesTarget(GROUP_TARGET, p.attendeeName || '')).length;
+    const showGroupPhotoCard = sortedPeople.length !== 1 || groupPhotoCount > 0;
     const photoCards = [
         ...sortedPeople.map((name) => ({ value: name, label: name })),
-        { value: GROUP_TARGET, label: GROUP_LABEL },
+        ...(showGroupPhotoCard ? [{ value: GROUP_TARGET, label: GROUP_LABEL }] : []),
     ];
 
     return (
