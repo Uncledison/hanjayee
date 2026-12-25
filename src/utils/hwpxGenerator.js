@@ -11,12 +11,19 @@ const CELL_MARGIN_Y = 141;
 
 // ---------------------------------------------------------------------------
 // 2부 · 전수장학생 사진 페이지 규격 (HWPUNIT: 1mm = 283.46)
-//   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄, 한 쪽에 위·아래 2장.
-//   본문 42520×74266 안에 제목·날짜·사진 2장(최대 38000×27000)·캡션이 꼭 들어가는 크기.
+//   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄. 2부는 처음에만 쪽을 나누고
+//   이후 날짜가 바뀌어도 강제 쪽 나눔 없이 흘러가면서, 한 쪽에 사진 2장이 들어간다.
+//   실제 한컴 한글 A4 세로(84186 hu, 상/하·머리/꼬리 여백 제외 안전 높이 ≈ 62000 hu) 기준.
+//   가장 큰 경우(2부 첫 쪽):
+//     제목 1800 + 540 + next 240 = 2580
+//     날짜 1100 + 220 + next 160 = 1480
+//     사진1 21500 + 캡션1 (850 + 170 + next 360 = 1380)
+//     사진2 21500 + 캡션2 1380
+//     합계 = 49820 hu (≤ 57000, 안전 여유 12180 hu)
+//   날짜가 한 번 더 끼어도 49820 + 1480 = 51300 hu 로 57000 이하.
 // ---------------------------------------------------------------------------
-const PHOTO_BOX_MAX_W = 38000; // 약 134mm
-const PHOTO_BOX_MAX_H = 27000; // 약 95mm
-const PHOTOS_PER_PAGE = 2; // 쪽당 2장(위·아래 1장씩)
+const PHOTO_MAX_W = 34000; // 약 120mm (본문 폭 42520 안)
+const PHOTO_MAX_H = 21500; // 약 75.8mm
 const PHOTO_PAGE_TITLE = '전수장학생 사진';
 const PHOTO_TITLE_VERT = 1800; // 제목 18pt
 const PHOTO_DATE_VERT = 1100; // 날짜 11pt
@@ -24,6 +31,14 @@ const PHOTO_CAPTION_VERT = 850; // 캡션 글자 8.5pt
 const PHOTO_TITLE_CHARPR = 4; // 18pt 굵게
 const PHOTO_DATE_CHARPR = 5; // 11pt
 const PHOTO_CAPTION_CHARPR = 3; // 8.5pt 회색
+// 문단 여백(prev/next)과 줄간격을 줄여 실제 한글에서 2번째 사진이 밀리지 않게 한다.
+const PHOTO_TITLE_SPACING = 540; // 18pt × 130% 줄간격
+const PHOTO_DATE_SPACING = 220; // 11pt × 120% 줄간격
+const PHOTO_CAPTION_SPACING = 170; // 8.5pt × 120% 줄간격
+const PHOTO_TITLE_PARA = 2; // 가운데, 130%, next 240
+const PHOTO_DATE_PARA = 3; // 왼쪽, 120%, next 160, keepWithNext
+const PHOTO_IMAGE_PARA = 4; // 가운데, 100%, keepWithNext(사진이 캡션과 떨어지지 않게)
+const PHOTO_CAPTION_PARA = 5; // 가운데, 120%, next 360
 
 const charOffsetWidth = (ch) => {
     if (ch === ' ') return 350;
@@ -263,30 +278,45 @@ const buildCharPropertiesXml = () => {
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
 
-const buildParaPrXml = (id, horizontal) => (
-    `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0" textDir="LTR">` +
-    `<hh:align horizontal="${horizontal}" vertical="BASELINE"/>` +
-    '<hh:heading type="NONE" idRef="0" level="0"/>' +
-    '<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="0" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>' +
-    '<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>' +
-    '<hp:switch>' +
-    '<hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">' +
-    '<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin>' +
-    '<hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>' +
-    '</hp:case>' +
-    '<hp:default>' +
-    '<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/><hc:prev value="0" unit="HWPUNIT"/><hc:next value="0" unit="HWPUNIT"/></hh:margin>' +
-    '<hh:lineSpacing type="PERCENT" value="160" unit="HWPUNIT"/>' +
-    '</hp:default>' +
-    '</hp:switch>' +
-    '<hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>' +
-    '</hh:paraPr>'
-);
+const buildParaPrXml = (
+    id,
+    horizontal,
+    { lineSpacing = 160, prev = 0, next = 0, keepWithNext = false } = {}
+) => {
+    const margin =
+        `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/>` +
+        `<hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>`;
+    const spacingLine = `<hh:lineSpacing type="PERCENT" value="${lineSpacing}" unit="HWPUNIT"/>`;
+    return (
+        `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0" textDir="LTR">` +
+        `<hh:align horizontal="${horizontal}" vertical="BASELINE"/>` +
+        '<hh:heading type="NONE" idRef="0" level="0"/>' +
+        `<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="${keepWithNext ? 1 : 0}" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>` +
+        '<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>' +
+        '<hp:switch>' +
+        '<hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">' +
+        margin +
+        spacingLine +
+        '</hp:case>' +
+        '<hp:default>' +
+        margin +
+        spacingLine +
+        '</hp:default>' +
+        '</hp:switch>' +
+        '<hh:border borderFillIDRef="2" offsetLeft="0" offsetRight="0" offsetTop="0" offsetBottom="0" connect="0" ignoreMargin="0"/>' +
+        '</hh:paraPr>'
+    );
+};
 
 const buildParaPropertiesXml = () => (
-    `<hh:paraProperties itemCnt="2">` +
+    `<hh:paraProperties itemCnt="6">` +
     buildParaPrXml(0, 'LEFT') +
     buildParaPrXml(1, 'CENTER') +
+    // 2부 사진 페이지 전용 — 줄간격·문단 여백을 줄여 한 쪽에 사진 2장이 확실히 들어가게 한다.
+    buildParaPrXml(PHOTO_TITLE_PARA, 'CENTER', { lineSpacing: 130, next: 240 }) +
+    buildParaPrXml(PHOTO_DATE_PARA, 'LEFT', { lineSpacing: 120, next: 160, keepWithNext: true }) +
+    buildParaPrXml(PHOTO_IMAGE_PARA, 'CENTER', { lineSpacing: 100, keepWithNext: true }) +
+    buildParaPrXml(PHOTO_CAPTION_PARA, 'CENTER', { lineSpacing: 120, next: 360 }) +
     '</hh:paraProperties>'
 );
 
@@ -545,7 +575,7 @@ const loadPhotoAsset = async (url) => {
 const computePhotoDisplay = (pixW, pixH) => {
     const w = Math.max(1, pixW || 1200);
     const h = Math.max(1, pixH || 900);
-    const scale = Math.min(PHOTO_BOX_MAX_W / w, PHOTO_BOX_MAX_H / h);
+    const scale = Math.min(PHOTO_MAX_W / w, PHOTO_MAX_H / h);
     return {
         displayW: Math.max(1, Math.round(w * scale)),
         displayH: Math.max(1, Math.round(h * scale)),
@@ -589,7 +619,7 @@ const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
         '</hp:pic>';
 };
 
-// 사진 1장 — 가운데 정렬 문단(표 없음)
+// 사진 1장 — 가운데 정렬 문단(표 없음, 문단 여백 0)
 const buildPhotoParagraph = (alloc, entry) => {
     if (entry && entry.ok) {
         const picXml = buildPicXml({
@@ -601,7 +631,7 @@ const buildPhotoParagraph = (alloc, entry) => {
             pixH: entry.pixH,
         });
         return (
-            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_IMAGE_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
                 `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
                 buildLinesegXml({
                     vertsize: entry.displayH,
@@ -614,47 +644,49 @@ const buildPhotoParagraph = (alloc, entry) => {
         );
     }
     return (
-        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
             `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>사진을 불러오지 못했습니다</hp:t></hp:run>` +
-            buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+            buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_CAPTION_SPACING }) +
             '</hp:p>'
     );
 };
 
 // 사진 바로 아래 캡션 — 가운데 정렬 문단
 const buildPhotoCaptionParagraph = (alloc, caption) => (
-    `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+    `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
     `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(caption)}</hp:t></hp:run>` +
-    buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+    buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_CAPTION_SPACING }) +
     '</hp:p>'
 );
 
-// 2부 · 전수장학생 사진 페이지 — 날짜별로 묶고, 쪽마다 제목·날짜 + 사진 2장(사진+캡션)을 새 쪽에 놓는다.
+// 2부 · 전수장학생 사진 — 제목은 맨 처음 1번만(새 쪽 시작) 출력하고,
+// 날짜가 바뀌면 날짜 소제목만 넣은 채 사진을 쪽 나눔 없이 쭉 이어 붙인다.
+// 한 쪽에 사진 2장이 들어가고, 3번째 사진부터 한컴 한글이 자동으로 다음 쪽으로 넘긴다.
 const buildPhotoSheetXml = (dateGroups, alloc) => {
     let xml = '';
+    let titleWritten = false;
 
     dateGroups.forEach(({ date, entries }) => {
-        for (let start = 0; start < entries.length; start += PHOTOS_PER_PAGE) {
-            const chunk = entries.slice(start, start + PHOTOS_PER_PAGE);
-
-            // 페이지 제목 — 가운데 정렬, 매 쪽 새 쪽에서 시작
+        // 페이지 제목 — 가운데 정렬, 2부 맨 처음에만 새 쪽으로 시작한다.
+        if (!titleWritten) {
+            titleWritten = true;
             xml +=
-                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="1" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
+                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_TITLE_PARA}" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
                 `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(PHOTO_PAGE_TITLE)}</hp:t></hp:run>` +
-                buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
+                buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_TITLE_SPACING }) +
                 '</hp:p>';
-            // 날짜 — 왼쪽 정렬
-            xml +=
-                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-                `<hp:run charPrIDRef="${PHOTO_DATE_CHARPR}"><hp:t>${escapeXml(date)}</hp:t></hp:run>` +
-                buildLinesegXml({ vertsize: PHOTO_DATE_VERT, baseline: Math.round(PHOTO_DATE_VERT * 0.85), horzsize: TOTAL_WIDTH }) +
-                '</hp:p>';
-            // 사진 + 캡션 (위·아래 2장)
-            chunk.forEach((entry) => {
-                xml += buildPhotoParagraph(alloc, entry);
-                xml += buildPhotoCaptionParagraph(alloc, entry.caption);
-            });
         }
+        // 날짜 — 왼쪽 정렬, 날짜가 바뀔 때마다 한 줄. 바로 뒤 사진과 떨어지지 않게 keepWithNext.
+        xml +=
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_DATE_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+            `<hp:run charPrIDRef="${PHOTO_DATE_CHARPR}"><hp:t>${escapeXml(date)}</hp:t></hp:run>` +
+            buildLinesegXml({ vertsize: PHOTO_DATE_VERT, baseline: Math.round(PHOTO_DATE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_DATE_SPACING }) +
+            '</hp:p>';
+        // 사진 + 캡션 — 쪽 나눔 없이 연속으로
+        entries.forEach((entry) => {
+            xml += buildPhotoParagraph(alloc, entry);
+            xml += buildPhotoCaptionParagraph(alloc, entry.caption);
+        });
     });
 
     return xml;
