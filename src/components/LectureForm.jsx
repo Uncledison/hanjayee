@@ -22,6 +22,16 @@ const parseCustomAttendees = (text) =>
         .map((s) => s.trim())
         .filter(Boolean);
 
+// 참석자 이름을 한국어 ㄱㄴㄷ 순으로 정렬
+const sortAttendeesKo = (names) => [...names].sort((a, b) => a.localeCompare(b, 'ko'));
+
+// 사진 대상 기본값: 아직 사진(기존+대기, 삭제 예정 제외)이 0장인 첫 참석자,
+// 모두 1장 이상이면 첫 참석자, 참석자가 없으면 단체 사진.
+const pickDefaultPhotoTarget = (sortedPeople, countForName) => {
+    if (sortedPeople.length === 0) return GROUP_TARGET;
+    return sortedPeople.find((name) => countForName(name) === 0) ?? sortedPeople[0];
+};
+
 const buildInitialForm = (existingLecture, selectedDate) => {
     if (existingLecture) {
         const location = existingLecture.location || '';
@@ -79,7 +89,9 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
     const existingPhotos = existingLecture ? getPhotosForLecture(existingLecture.id) : [];
     const [removedIds, setRemovedIds] = useState(() => new Set());
     const [pendingPhotos, setPendingPhotos] = useState([]); // { key, blob, previewUrl, attendeeName }
-    const [photoTarget, setPhotoTarget] = useState(GROUP_TARGET);
+    // null = 아직 직접 고르지 않음(기본값 자동 계산). GROUP_TARGET = 단체 사진을 직접 고름.
+    const [photoTarget, setPhotoTarget] = useState(null);
+    const [manualGroup, setManualGroup] = useState(false);
     const [compressingCount, setCompressingCount] = useState(0);
     const [saving, setSaving] = useState(false);
 
@@ -95,8 +107,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
     const people = [
         ...new Set([...formData.attendees, ...parseCustomAttendees(formData.customAttendees)]),
     ];
-    const effectiveTarget =
-        photoTarget !== GROUP_TARGET && !people.includes(photoTarget) ? GROUP_TARGET : photoTarget;
+    const sortedPeople = sortAttendeesKo(people);
 
     const activeExistingPhotos = existingPhotos.filter((p) => !removedIds.has(p.id));
     const removedPhotos = existingPhotos.filter((p) => removedIds.has(p.id));
@@ -108,6 +119,16 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
             pendingPhotos.filter((p) => match(p.attendeeName || '')).length
         );
     };
+
+    // 참석자 ㄱㄴㄷ 순 기준의 기본 선택: 사진이 아직 없는 첫 참석자
+    const defaultPhotoTarget = pickDefaultPhotoTarget(sortedPeople, countForTarget);
+    // 수동으로 '단체 사진'을 골랐으면 유지, 고른 이름이 사라졌으면 기본값으로 자동 갱신
+    const effectiveTarget =
+        manualGroup && photoTarget === GROUP_TARGET
+            ? GROUP_TARGET
+            : photoTarget && sortedPeople.includes(photoTarget)
+              ? photoTarget
+              : defaultPhotoTarget;
 
     const totalPhotoCount = activeExistingPhotos.length + pendingPhotos.length;
 
@@ -123,12 +144,18 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         });
     };
 
+    const handlePhotoTargetSelect = (value) => {
+        setPhotoTarget(value);
+        setManualGroup(value === GROUP_TARGET);
+    };
+
     const handlePhotoFiles = async (e) => {
         const files = Array.from(e.target.files || []);
         e.target.value = ''; // 같은 파일을 다시 골라도 동작하도록 초기화
         if (files.length === 0) return;
 
         const target = effectiveTarget;
+        const addedNames = [];
         setCompressingCount((c) => c + files.length);
         for (const file of files) {
             try {
@@ -144,11 +171,26 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                         attendeeName: target === GROUP_TARGET ? null : target,
                     },
                 ]);
+                addedNames.push(target === GROUP_TARGET ? null : target);
             } catch (err) {
                 alert(err?.message || '사진을 추가하지 못했습니다.');
             } finally {
                 setCompressingCount((c) => Math.max(0, c - 1));
             }
+        }
+
+        // 참석자에게 사진을 올렸으면, 아직 사진(기존+대기)이 0장인 다음 참석자(ㄱㄴㄷ 순)로 자동 이동.
+        // '단체 사진'에 올릴 때는 여러 장을 연달아 올릴 수 있게 그대로 둔다.
+        if (addedNames.length > 0 && target !== GROUP_TARGET) {
+            const pendingAfter = [...pendingPhotos, ...addedNames.map((name) => ({ attendeeName: name }))];
+            const countAfter = (name) =>
+                activeExistingPhotos.filter((p) => (p.attendee_name || '') === name).length +
+                pendingAfter.filter((p) => (p.attendeeName || '') === name).length;
+            const idx = sortedPeople.indexOf(target);
+            const ordered = idx >= 0 ? [...sortedPeople.slice(idx + 1), ...sortedPeople.slice(0, idx)] : sortedPeople;
+            const next = ordered.find((name) => name !== target && countAfter(name) === 0);
+            setPhotoTarget(next ?? target);
+            setManualGroup(false);
         }
     };
 
@@ -227,7 +269,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
 
     const photoChips = [
         { value: GROUP_TARGET, label: '단체 사진' },
-        ...people.map((name) => ({ value: name, label: name })),
+        ...sortedPeople.map((name) => ({ value: name, label: name })),
     ];
 
     return (
@@ -448,7 +490,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                                     key={chip.value}
                                                     type="button"
                                                     aria-pressed={selected}
-                                                    onClick={() => setPhotoTarget(chip.value)}
+                                                    onClick={() => handlePhotoTargetSelect(chip.value)}
                                                     className={`px-2.5 py-1 text-[11px] rounded-full border font-medium transition-all ${selected
                                                         ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
                                                         : 'bg-white border-slate-200 text-slate-600 hover:border-indigo-300'
@@ -527,21 +569,38 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                             </div>
                                         ))}
 
+                                        <label className="aspect-square rounded-xl border-2 border-dashed border-indigo-200 bg-white flex flex-col items-center justify-center text-indigo-600 cursor-pointer hover:border-indigo-400 hover:bg-indigo-50 active:scale-95 transition-all">
+                                            <Camera size={20} />
+                                            <span className="text-[11px] font-semibold mt-1">사진 촬영</span>
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                capture="environment"
+                                                aria-label="사진 촬영"
+                                                className="hidden"
+                                                onChange={handlePhotoFiles}
+                                            />
+                                        </label>
+
                                         <label className="aspect-square rounded-xl border-2 border-dashed border-slate-300 bg-white flex flex-col items-center justify-center text-slate-500 cursor-pointer hover:border-indigo-400 hover:text-indigo-600 active:scale-95 transition-all">
                                             <ImagePlus size={20} />
-                                            <span className="text-[11px] font-semibold mt-1">
-                                                {compressingCount > 0 ? '압축 중...' : '사진 추가'}
-                                            </span>
+                                            <span className="text-[11px] font-semibold mt-1">앨범 선택</span>
                                             <input
                                                 type="file"
                                                 accept="image/*"
                                                 multiple
-                                                aria-label="사진 추가"
+                                                aria-label="앨범 선택"
                                                 className="hidden"
                                                 onChange={handlePhotoFiles}
                                             />
                                         </label>
                                     </div>
+
+                                    {compressingCount > 0 && (
+                                        <p className="text-[11px] font-medium text-indigo-500">
+                                            사진 압축 중... ({compressingCount})
+                                        </p>
+                                    )}
 
                                     <p className="text-[10px] leading-relaxed text-slate-400">
                                         고른 참석자(또는 단체)에게 사진이 붙습니다. 사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
