@@ -5,6 +5,7 @@ import {
   fetchLecturePhotos,
   groupPhotosByLecture,
   uploadLecturePhoto,
+  replaceLecturePhoto as replaceLecturePhotoInStorage,
   deleteLecturePhoto,
   photoKey,
 } from '../utils/photoStorage';
@@ -161,6 +162,28 @@ export const LectureProvider = ({ children }) => {
     return { saved, failed };
   };
 
+  /**
+   * 저장된 사진 한 장을 크랍본으로 바꾼다 (새 경로 업로드 → 행 갱신 → 옛 파일 삭제).
+   * 성공하면 새 row 를 돌려주고, 실패하면 null 을 돌려준다(기존 사진은 그대로 남는다).
+   * @param {object} photo 기존 lecture_photos 행
+   * @param {Blob} blob 잘라 낸 JPEG Blob
+   * @returns {Promise<object|null>}
+   */
+  const replaceLecturePhoto = async (photo, blob) => {
+    try {
+      const row = await replaceLecturePhotoInStorage(photo, blob);
+      const key = photoKey(photo.lecture_id);
+      setPhotosByLecture(prev => ({
+        ...prev,
+        [key]: (prev[key] || []).map(p => (p.id === photo.id ? { ...p, ...row } : p)),
+      }));
+      return row;
+    } catch (err) {
+      console.error('사진 교체 실패:', err);
+      return null;
+    }
+  };
+
   /** 사진 한 장 삭제 (Storage 파일 + DB 행) */
   const removeLecturePhoto = async (photo) => {
     try {
@@ -202,6 +225,7 @@ export const LectureProvider = ({ children }) => {
       photosLoading,
       fetchPhotos,
       addLecturePhotos,
+      replaceLecturePhoto,
       removeLecturePhoto,
       getPhotosForLecture,
     }}>
