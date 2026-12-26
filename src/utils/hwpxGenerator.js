@@ -1428,7 +1428,11 @@ const TABLE_LINE_HEIGHT = Math.round(LINE_HEIGHT * TABLE_FONT_SCALE); // 1440
 const TABLE_ROW_OPTIONS = { fontScale: TABLE_FONT_SCALE, lineHeight: TABLE_LINE_HEIGHT };
 
 // 2부 계획서 표 — 원본 5열 비율(전수교육 세부계획 / 월 / 세부계획 3열)을 본문 폭 42520 에 맞춘 너비
-const PLAN_COL_WIDTHS = [6630, 5280, 10204, 10204, 10202];
+//   · 4번째(서명) 열은 원본과 같은 12494(w4) — 14pt 「한 자 이 (서명)」이 한컴 한글·rhwp 모두에서
+//     줄바꿈 없이 한 줄로 들어가게(셀 안쪽 12494−282−600=11612 > 글자 폭 약 10000).
+//   · 세부계획 3열 합(PLAN_TEXT_WIDTH 30610)은 그대로 — 2·3번째 열(「가 곡」「보유자명/전승교육사명」)에서
+//     뺀 폭만 서명 열로 옮겼다(9058+9058+12494 = 10204+10204+10202).
+const PLAN_COL_WIDTHS = [6630, 5280, 9058, 9058, 12494];
 const PLAN_TEXT_WIDTH = PLAN_COL_WIDTHS[2] + PLAN_COL_WIDTHS[3] + PLAN_COL_WIDTHS[4];
 const PLAN_INFO_COL2_WIDTH = PLAN_COL_WIDTHS[0] + PLAN_COL_WIDTHS[1];
 const PLAN_TABLE_WIDTH = PLAN_COL_WIDTHS.reduce((sum, w) => sum + w, 0);
@@ -1517,10 +1521,12 @@ const SIGNATURE_IMG_DIM_H = 18180; // hp:imgClip bottom · hp:imgDim dimheight
 //   그래서 원본에서 서명이 「한 자 이 (서명)」 글자에 대해 놓인 상대 위치를 그대로 옮겼다:
 //     · 세로: 원본 서명 중심 167.90pt = 글자 중심 166.80pt + 1.10  →  우리 글자 중심 140.84pt + 1.10 = 141.94pt
 //              → 위 = 141.94 − 37.68/2 = 123.10pt → vertOffset 12310
-//     · 가로: 원본 서명 왼쪽 469.32pt = 글자 오른쪽 515.44pt − 46.12 → 우리 글자 오른쪽 509.76pt − 46.12 = 463.64pt
-//              → horzOffset 46364 (서명 오른쪽 끝 532.55pt — 원본처럼 표 오른쪽 테두리 밖으로 약 19pt 나온다)
+//     · 가로: 원본 서명 왼쪽 469.32pt = 글자 오른쪽 515.44pt − 46.12 → 우리 한 줄 글자 오른쪽 509.13pt − 46.12 = 463.01pt
+//              → horzOffset 46301 (서명 오른쪽 끝 531.92pt — 원본처럼 표 오른쪽 테두리 밖으로 약 19pt 나온다)
+//   서명 칸 폭을 원본과 같은 12494 로 넓혀 「한 자 이 (서명)」이 한 줄(409.14~509.13pt, 폭 99.99pt — 원본과 같다)로
+//   놓이면, 「(서명)」 부분(472.1~509.13pt)이 서명(463.01~531.92pt) 한가운데에 그대로 겹친다.
 const SIGNATURE_VERT_OFFSET = 12310;
-const SIGNATURE_HORZ_OFFSET = 46364;
+const SIGNATURE_HORZ_OFFSET = 46301;
 
 const readPngSize = (bytes) => {
     if (!bytes || bytes.length < 24) return null;
