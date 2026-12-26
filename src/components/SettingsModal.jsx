@@ -23,6 +23,8 @@ import {
     DEFAULT_PART3_TITLE,
     DEFAULT_PLAN_SCHEDULE,
     DEFAULT_PLAN_TEXT,
+    DEFAULT_SUBMISSION_DATE,
+    formatSubmissionDate,
     resolvePartTitles,
 } from '../utils/reportSettings';
 import {
@@ -124,6 +126,9 @@ const SettingsModal = ({
     const fileInputRef = useRef(null);
     const titles = resolvePartTitles(settings);
     const nextPlanYear = defaultTargetYear();
+    // 고정 제출 날짜 — 접속한 날 날짜로 바뀌지 않는다
+    const submissionDate = settings.submissionDate ?? DEFAULT_SUBMISSION_DATE;
+    const submissionDateLabel = formatSubmissionDate(settings);
 
     // 명단(이 기기 전용) — 구성원·변경 항목 편집, JSON 백업, 한글 출력
     const rosterImportRef = useRef(null);
@@ -529,6 +534,28 @@ const SettingsModal = ({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-4 py-4 space-y-6">
+                    {/* 제출 날짜 — 접속한 날짜로 바뀌지 않는 고정 제출일 */}
+                    <section data-submission-date-section>
+                        <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">제출 날짜</h4>
+                        <label htmlFor="report-submission-date" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                            문서에 찍는 제출일{' '}
+                            <span className="font-normal text-slate-400">· {submissionDateLabel}</span>
+                        </label>
+                        <input
+                            id="report-submission-date"
+                            data-report-submission-date
+                            aria-label="제출 날짜"
+                            type="date"
+                            value={submissionDate}
+                            onChange={(e) => onChangeSettings({ submissionDate: e.target.value || DEFAULT_SUBMISSION_DATE })}
+                            className="block w-full text-sm font-medium !py-2.5 !px-3"
+                        />
+                        <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+                            실적보고서·계획서 아래에 이 날짜가 인쇄됩니다. 오늘 날짜로 바뀌지 않습니다.
+                            비워 두면 기본값 {DEFAULT_SUBMISSION_DATE}로 나옵니다.
+                        </p>
+                    </section>
+
                     {/* 보고서 제목 */}
                     <section>
                         <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">보고서 제목</h4>

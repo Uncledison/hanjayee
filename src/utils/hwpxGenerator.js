@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns';
-import { DEFAULT_PLAN_TEXT, resolvePlanSettings } from './reportSettings';
+import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from './reportSettings';
 import { INSTRUCTORS, formatRoleCaption } from './studentRoles';
 import { normalizeRoster } from './rosterStorage';
 
@@ -129,8 +129,8 @@ const textWidthOf = (text) => [...String(text ?? '')].reduce((sum, ch) => sum + 
 // 셀 안에서 줄바꿈되었을 때의 줄 시작 위치(UTF-16 인덱스)를 보수적으로 계산한다.
 // '\n' 은 <hp:lineBreak/> 로 들어가므로 글자 폭과 상관없이 무조건 새 줄을 시작한다.
 // fontScale(예: 9pt 표 = 0.9) 이 1보다 작으면 글자 폭이 그만큼 작아진 것으로 보고 더 많은 글자가 들어간다.
-const getLineStarts = (text, width, fontScale = 1) => {
-    const innerWidth = Math.max(1, (width - CELL_MARGIN_X * 2) / (fontScale || 1));
+const getLineStarts = (text, width, fontScale = 1, marginX = CELL_MARGIN_X) => {
+    const innerWidth = Math.max(1, (width - marginX * 2) / (fontScale || 1));
     const s = String(text ?? '');
     if (!s) return [0];
     const starts = [0];
@@ -154,12 +154,17 @@ const getLineStarts = (text, width, fontScale = 1) => {
     return starts;
 };
 
-const countWrappedLines = (text, width, fontScale = 1) => getLineStarts(text, width, fontScale).length;
+const countWrappedLines = (text, width, fontScale = 1, marginX = CELL_MARGIN_X) =>
+    getLineStarts(text, width, fontScale, marginX).length;
 
-const calcRowHeight = (texts, widths, { fontScale = 1, lineHeight = LINE_HEIGHT } = {}) => {
+const calcRowHeight = (
+    texts,
+    widths,
+    { fontScale = 1, lineHeight = LINE_HEIGHT, marginX = CELL_MARGIN_X, indent = 0 } = {}
+) => {
     const maxLines = Math.max(
         1,
-        ...texts.map((text, i) => countWrappedLines(text, widths[i], fontScale))
+        ...texts.map((text, i) => countWrappedLines(text, widths[i] - indent, fontScale, marginX))
     );
     return Math.max(MIN_ROW_HEIGHT, maxLines * lineHeight + CELL_MARGIN_Y * 2 + ROW_PADDING_Y);
 };
@@ -575,11 +580,11 @@ const buildBorderFillsXml = () => {
     return `<hh:borderFills itemCnt="${fills.length}">${fills.join('')}</hh:borderFills>`;
 };
 
-const buildCharPrXml = (id, { height = 1000, bold = false, color = '#000000' } = {}) => (
+const buildCharPrXml = (id, { height = 1000, bold = false, color = '#000000', letterSpacing = 0 } = {}) => (
     `<hh:charPr id="${id}" height="${height}" textColor="${color}" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="2">` +
     '<hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
     '<hh:ratio hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>' +
-    '<hh:spacing hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
+    `<hh:spacing hangul="${letterSpacing}" latin="${letterSpacing}" hanja="${letterSpacing}" japanese="${letterSpacing}" other="${letterSpacing}" symbol="${letterSpacing}" user="${letterSpacing}"/>` +
     '<hh:relSz hangul="100" latin="100" hanja="100" japanese="100" other="100" symbol="100" user="100"/>' +
     '<hh:offset hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/>' +
     (bold ? '<hh:bold/>' : '') +
@@ -589,6 +594,15 @@ const buildCharPrXml = (id, { height = 1000, bold = false, color = '#000000' } =
     '<hh:shadow type="NONE" color="#C0C0C0" offsetX="10" offsetY="10"/>' +
     '</hh:charPr>'
 );
+
+// charPr id — 2027 계획서·1부 머리는 원본 「2026전수교육실적보고서및2027전승계획서」 header.xml 의
+// charPr 수치를 그대로 옮겼다 (글꼴은 전부 맑은 고딕 = fontRef 0).
+const CHAR_PLAN_BODY = 9; // 원본 charPr 24: 10pt 보통 · 자간 -3 (계획서 표 본문 10pt)
+const CHAR_PLAN_HEAD_11 = 10; // 원본 charPr 5·7: 11pt 보통 (계획서 머리글 · 조례 문구)
+const CHAR_PLAN_SIGN_14 = 11; // 원본 charPr 11: 14pt 보통 「한 자 이 (서명)」
+const CHAR_PLAN_MAYOR_13 = 12; // 원본 charPr 13: 13pt 보통 「대전광역시장 귀하」
+const CHAR_PLAN_BLANK_8 = 13; // 원본 charPr 12: 8pt 보통 (귀하 위 빈 줄)
+const CHAR_REPORT_HEAD_11 = 14; // 원본 charPr 18: 11pt 굵게 (1부 「무형유산 명칭」·「보유자명…」 줄)
 
 const buildCharPropertiesXml = () => {
     const props = [
@@ -605,6 +619,13 @@ const buildCharPropertiesXml = () => {
         // 7·8: 계획서·명단 표 본문(9pt) — 원본 양식과 같은 글자 크기
         buildCharPrXml(7, { height: 900, bold: false, color: '#000000' }),
         buildCharPrXml(8, { height: 900, bold: true, color: '#000000' }),
+        // 9~14: 2027 계획서 — 원본 header.xml charPr 수치 그대로
+        buildCharPrXml(CHAR_PLAN_BODY, { height: 1000, bold: false, letterSpacing: -3 }),
+        buildCharPrXml(CHAR_PLAN_HEAD_11, { height: 1100, bold: false }),
+        buildCharPrXml(CHAR_PLAN_SIGN_14, { height: 1400, bold: false }),
+        buildCharPrXml(CHAR_PLAN_MAYOR_13, { height: 1300, bold: false }),
+        buildCharPrXml(CHAR_PLAN_BLANK_8, { height: 800, bold: false }),
+        buildCharPrXml(CHAR_REPORT_HEAD_11, { height: 1100, bold: true }),
     ];
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
@@ -612,17 +633,26 @@ const buildCharPropertiesXml = () => {
 const buildParaPrXml = (
     id,
     horizontal,
-    { lineSpacing = 160, prev = 0, next = 0, keepWithNext = false, left = 0 } = {}
+    {
+        lineSpacing = 160,
+        prev = 0,
+        next = 0,
+        keepWithNext = false,
+        left = 0,
+        right = 0,
+        intent = 0,
+        breakNonLatinWord = 'BREAK_WORD',
+    } = {}
 ) => {
     const margin =
-        `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="${left}" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/>` +
+        `<hh:margin><hc:intent value="${intent}" unit="HWPUNIT"/><hc:left value="${left}" unit="HWPUNIT"/><hc:right value="${right}" unit="HWPUNIT"/>` +
         `<hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>`;
     const spacingLine = `<hh:lineSpacing type="PERCENT" value="${lineSpacing}" unit="HWPUNIT"/>`;
     return (
         `<hh:paraPr id="${id}" tabPrIDRef="0" condense="0" fontLineHeight="0" snapToGrid="1" suppressLineNumbers="0" checked="0" textDir="LTR">` +
         `<hh:align horizontal="${horizontal}" vertical="BASELINE"/>` +
         '<hh:heading type="NONE" idRef="0" level="0"/>' +
-        `<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="BREAK_WORD" widowOrphan="0" keepWithNext="${keepWithNext ? 1 : 0}" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>` +
+        `<hh:breakSetting breakLatinWord="KEEP_WORD" breakNonLatinWord="${breakNonLatinWord}" widowOrphan="0" keepWithNext="${keepWithNext ? 1 : 0}" keepLines="0" pageBreakBefore="0" lineWrap="BREAK"/>` +
         '<hh:autoSpacing eAsianEng="0" eAsianNum="0"/>' +
         '<hp:switch>' +
         '<hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/HwpUnitChar">' +
@@ -646,8 +676,17 @@ const PARA_PLAN = 7; // LEFT + 왼쪽 들여쓰기 1700(약 15mm) — 명단 '�
 const PARA_RIGHT = 8; // RIGHT — 종목명·날짜 줄
 const CHANGE_LINE_INDENT = 1700;
 
+// 2027 전수교육 계획서 문단 모양 — 원본 「…2027전승계획서」 header.xml paraPr 6·7·8·9·10·12 값을 그대로 옮겼다
+// (2016 HwpUnitChar 쪽 수치: 좌우 여백 300 · 줄간격 130% · 「대전광역시장 귀하」만 왼쪽 1500 · 120%)
+const PLAN_PARA_CENTER = 9; // 원본 paraPr 6: CENTER · 좌우 300 · 130%
+const PLAN_PARA_BODY = 10; // 원본 paraPr 9: JUSTIFY · 좌우 300 · 130% · 단어 단위 줄바꿈(계획서 본문 10pt)
+const PLAN_PARA_RIGHT = 11; // 원본 paraPr 8: RIGHT · 좌우 300 · 130% (서명 줄·날짜 줄)
+const PLAN_PARA_SUBMIT = 12; // 원본 paraPr 10: JUSTIFY · 좌우 300 · 130% (하단 조례 문구 11pt)
+const PLAN_PARA_MAYOR = 13; // 원본 paraPr 12: LEFT · 좌우 1500 · 120% (「대전광역시장 귀하」 13pt)
+const PLAN_PARA_BLANK8 = 14; // 원본 paraPr 11: JUSTIFY · intent -1311 · 좌우 500 · 150% (8pt 빈 줄)
+
 const buildParaPropertiesXml = () => (
-    `<hh:paraProperties itemCnt="9">` +
+    `<hh:paraProperties itemCnt="15">` +
     buildParaPrXml(0, 'LEFT') +
     buildParaPrXml(1, 'CENTER') +
     // 2부 사진 페이지 전용 — 사진-캡션 사이 여백(next 280 + prev 200)을 두고,
@@ -661,6 +700,24 @@ const buildParaPropertiesXml = () => (
     buildParaPrXml(PHOTO_BLANK_PARA, 'LEFT', { lineSpacing: 120, keepWithNext: true }) +
     buildParaPrXml(PARA_PLAN, 'LEFT', { left: CHANGE_LINE_INDENT }) +
     buildParaPrXml(PARA_RIGHT, 'RIGHT') +
+    // 9~14: 2027 전수교육 계획서 — 원본 paraPr 수치 1:1
+    buildParaPrXml(PLAN_PARA_CENTER, 'CENTER', { lineSpacing: 130, left: 300, right: 300 }) +
+    buildParaPrXml(PLAN_PARA_BODY, 'JUSTIFY', {
+        lineSpacing: 130,
+        left: 300,
+        right: 300,
+        breakNonLatinWord: 'KEEP_WORD',
+    }) +
+    buildParaPrXml(PLAN_PARA_RIGHT, 'RIGHT', { lineSpacing: 130, left: 300, right: 300 }) +
+    buildParaPrXml(PLAN_PARA_SUBMIT, 'JUSTIFY', { lineSpacing: 130, left: 300, right: 300 }) +
+    buildParaPrXml(PLAN_PARA_MAYOR, 'LEFT', { lineSpacing: 120, left: 1500, right: 1500 }) +
+    buildParaPrXml(PLAN_PARA_BLANK8, 'JUSTIFY', {
+        lineSpacing: 150,
+        left: 500,
+        right: 500,
+        intent: -1311,
+        breakNonLatinWord: 'KEEP_WORD',
+    }) +
     '</hh:paraProperties>'
 );
 
@@ -728,6 +785,11 @@ const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WID
     return `<hp:linesegarray>${segs}</hp:linesegarray>`;
 };
 
+// 표를 담은 문단의 줄 정보 — 원본 한글 파일처럼 표 뒤에는 빈 글자(<hp:t/>)만 두고
+// 줄은 표 높이만큼 내려놓는다(horzsize=0). 공백 글자(<hp:t> </hp:t>)를 두면 다음 요소가 16pt 밀린다.
+const buildTableParagraphLinesegXml = (tableHeight) =>
+    `<hp:linesegarray><hp:lineseg textpos="0" vertpos="${tableHeight}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="0" flags="393216"/></hp:linesegarray>`;
+
 // 셀 글자 — '\n' 은 한글 줄바꿈(<hp:lineBreak/>)으로 바꾼다.
 const buildCellTextXml = (text) => {
     const s = String(text ?? '');
@@ -762,9 +824,10 @@ const buildCellXml = ({ pId, text, colAddr, rowAddr, colSpan = 1, rowSpan = 1, w
 };
 
 // 한 셀 안에 문단 여러 개(정렬·굵기를 문단마다 다르게) — 2부 계획서 표 하단 제출 문구 행
-const buildCellParagraphXml = ({ pId, text, paraPrIDRef = 0, charPrIDRef = 7, vertsize = 900, lineHeight = null, width, fontScale = 1, marginX = CELL_MARGIN_X }) => {
-    const innerWidth = Math.max(0, width - marginX * 2);
-    const lineStarts = getLineStarts(text, width, fontScale);
+// indent = 문단 좌우 여백(paraPr left + right) 합 — 줄바꿈 폭 계산에서 뺀다
+const buildCellParagraphXml = ({ pId, text, paraPrIDRef = 0, charPrIDRef = 7, vertsize = 900, lineHeight = null, width, fontScale = 1, marginX = CELL_MARGIN_X, indent = 0 }) => {
+    const innerWidth = Math.max(0, width - marginX * 2 - indent);
+    const lineStarts = getLineStarts(text, Math.max(1, width - indent), fontScale, marginX);
     const spacing = lineHeight != null ? lineHeight - vertsize : null;
     return (
         `<hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
@@ -777,6 +840,7 @@ const buildCellParagraphXml = ({ pId, text, paraPrIDRef = 0, charPrIDRef = 7, ve
 const buildRichCellXml = ({
     pIds,
     paragraphs,
+    paragraphXmls = null,
     colAddr,
     rowAddr,
     colSpan = 1,
@@ -787,11 +851,14 @@ const buildRichCellXml = ({
     vertAlign = 'CENTER',
     cellMarginX = CELL_MARGIN_X,
     cellMarginY = CELL_MARGIN_Y,
+    hasMargin = false,
 }) => {
-    const parasXml = paragraphs
-        .map((para, i) => buildCellParagraphXml({ pId: pIds[i], width, marginX: cellMarginX, ...para }))
-        .join('\n    ');
-    return `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
+    const parasXml = paragraphXmls
+        ? paragraphXmls.join('\n    ')
+        : paragraphs
+              .map((para, i) => buildCellParagraphXml({ pId: pIds[i], width, marginX: cellMarginX, ...para }))
+              .join('\n    ');
+    return `<hp:tc name="" header="0" hasMargin="${hasMargin ? 1 : 0}" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
   <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="${vertAlign}" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
     ${parasXml}
   </hp:subList>
@@ -995,7 +1062,7 @@ const buildLecturePhotoCaption = (lecture, photo, roleLists) => {
 
 // 한컴오피스가 저장하는 그림 개체(hp:pic) 순서·태그를 그대로 따른다.
 // treatAsChar="1"(글자처럼 취급)이라 문단 안에서 글자처럼 흐르고, 가운데 정렬 문단에서는 사진도 가운데 놓인다.
-const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
+const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH, comment = '사진' }) => {
     const halfW = Math.round(displayW / 2);
     const halfH = Math.round(displayH / 2);
     const dimW = Math.max(1, Math.round(pixW * 75));
@@ -1020,7 +1087,9 @@ const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH }) => {
         `<hp:sz width="${displayW}" widthRelTo="ABSOLUTE" height="${displayH}" heightRelTo="ABSOLUTE" protect="0"/>` +
         '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
         '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
-        '<hp:shapeComment>사진</hp:shapeComment>' +
+        '<hp:shapeComment>' +
+        escapeXml(comment) +
+        '</hp:shapeComment>' +
         '</hp:pic>';
 };
 
@@ -1363,7 +1432,12 @@ const PLAN_COL_WIDTHS = [6630, 5280, 10204, 10204, 10202];
 const PLAN_TEXT_WIDTH = PLAN_COL_WIDTHS[2] + PLAN_COL_WIDTHS[3] + PLAN_COL_WIDTHS[4];
 const PLAN_INFO_COL2_WIDTH = PLAN_COL_WIDTHS[0] + PLAN_COL_WIDTHS[1];
 const PLAN_TABLE_WIDTH = PLAN_COL_WIDTHS.reduce((sum, w) => sum + w, 0);
-const PLAN_TABLE_HEADERS = { info: '무형유산 명칭', owner: '보유자명/전승교육사명', detail: '전수교육 세부계획' };
+// 2부 계획서 표 머리글 문구 — 원본 계획서처럼 두 줄로 나눠진 머리글
+const PLAN_TABLE_HEADERS = {
+    info: ['무형유산', '명    칭'],
+    owner: ['보유자명/', '전승교육사명'],
+    detail: '전수교육\n세부계획',
+};
 
 const groupConsecutiveMonths = (months) => {
     const groups = [];
@@ -1378,94 +1452,339 @@ const groupConsecutiveMonths = (months) => {
     return groups;
 };
 
+// ---------------------------------------------------------------------------
+// 2부 · 2027 전수교육 계획서 — 원본 「2026전수교육실적보고서및2027전승계획서…hwpx」 의
+//   Contents/header.xml (charPr·paraPr) 과 Contents/section0.xml (표·문단) 수치를 1:1 로 옮긴다.
+//     · 글꼴(모든 글자) : 맑은 고딕
+//     · 표 본문(교육대상자·교육일정·교육장소·교육지도자) : 10pt (height 1000) · 자간 -3 ·
+//       줄간격 130%(1300hu) · JUSTIFY · 왼쪽 300(원본 paraPr 9)
+//     · 머리글  「무형유산 / 명    칭」「가 곡」「전수교육 / 세부계획」 11pt(원본 charPr 5·7),
+//       「보유자명/ / 전승교육사명」 10pt, 「한 자 이 (서명)」 14pt (원본 charPr 11)
+//     · 달 행   「1월」~「12월」 10pt · 가운데 · 줄간격 130% (원본 paraPr 6)
+//     · 하단 제출 문구 행(표 안 전체 병합 셀, 원본 cellMargin 좌우 567)
+//         조례 문구 11pt · 왼쪽 300 + 첫 줄 앞 공백(원본과 같은 첫 줄 들여쓰기) · 130%
+//         빈 줄 9pt · 날짜 9pt 오른쪽 정렬 · 빈 줄 8pt · 「대전광역시장 귀하」 13pt · 왼쪽 1500 · 120%
+//     · 표 cellMargin 좌우 141 (원본 계획서 표) — 1부 실적표(283)와 다르다
+// ---------------------------------------------------------------------------
+const PLAN_CELL_MARGIN_X = 141;
+const PLAN_CELL_MARGIN_Y = 141;
+const PLAN_SUBMIT_CELL_MARGIN_X = 567; // 원본 하단 조례·날짜·귀하 행
+const PLAN_TEXT_INDENT = 300; // 본문·머리글·조례 문구 좌우 여백(원본 paraPr left/right 300)
+const PLAN_MAYOR_INDENT = 1500; // 「대전광역시장 귀하」 왼쪽 들여쓰기
+const PLAN_BLANK8_INDENT = 500; // 8pt 빈 줄 좌우 여백(원본 paraPr 11)
+const PLAN_LINE_130 = (vertsize) => vertsize + Math.round(vertsize * 0.3); // 130% 줄높이
+const PLAN_LINE_120 = (vertsize) => vertsize + Math.round(vertsize * 0.2); // 120% 줄높이
+const PLAN_BODY_VERTSIZE = 1000; // 10pt
+const PLAN_BODY_LINE_HEIGHT = PLAN_LINE_130(PLAN_BODY_VERTSIZE); // 1300
+const PLAN_HEAD_VERTSIZE = 1100; // 11pt
+const PLAN_HEAD_LINE_HEIGHT = PLAN_LINE_130(PLAN_HEAD_VERTSIZE); // 1430
+const PLAN_SIGN_VERTSIZE = 1400; // 14pt
+const PLAN_SIGN_LINE_HEIGHT = PLAN_LINE_130(PLAN_SIGN_VERTSIZE); // 1820
+const PLAN_MAYOR_VERTSIZE = 1300; // 13pt
+const PLAN_MAYOR_LINE_HEIGHT = PLAN_LINE_120(PLAN_MAYOR_VERTSIZE); // 1560
+const PLAN_DATE_VERTSIZE = 900; // 9pt (원본 charPr 6)
+const PLAN_DATE_LINE_HEIGHT = PLAN_LINE_130(PLAN_DATE_VERTSIZE); // 1170
+const PLAN_BLANK8_VERTSIZE = 800; // 8pt (원본 charPr 12)
+const PLAN_BLANK8_LINE_HEIGHT = PLAN_LINE_130(PLAN_BLANK8_VERTSIZE) + 160; // 150% → 1200
+
+// 2부 서명 — 원본 파일 BinData/image1.png(534×242, 한자이 서명)을 public/signature-hanjayee.png 로 두고
+//   기본으로 넣는다. 불러오지 못하면 「한 자 이 (서명)」 글자만 남긴다(graceful fallback).
+const SIGNATURE_FILE = 'signature-hanjayee.png';
+const SIGNATURE_ITEM_ID = 'image1';
+const SIGNATURE_FETCH_TIMEOUT_MS = 8000;
+const SIGNATURE_DISPLAY_W = 4600; // HWPUNIT ≈ 16.2mm — 정보표 오른쪽 칸(10202hu) 안에 들어가는 크기
+
+const readPngSize = (bytes) => {
+    if (!bytes || bytes.length < 24) return null;
+    if (bytes[0] !== 0x89 || bytes[1] !== 0x50 || bytes[2] !== 0x4e || bytes[3] !== 0x47) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const w = view.getUint32(16, false);
+    const h = view.getUint32(20, false);
+    return w > 0 && h > 0 ? { w, h } : null;
+};
+
+const resolvePublicAssetUrl = (file) => {
+    let base = '/';
+    try {
+        base = (import.meta && import.meta.env && import.meta.env.BASE_URL) || '/';
+    } catch {
+        base = '/';
+    }
+    return `${String(base).replace(/\/?$/, '/')}${file}`;
+};
+
+/** 2부 계획서 서명 이미지 — 실패하면 null 로 넘어가 「(서명)」 글자가 남는다 */
+const loadSignatureAsset = async () => {
+    try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), SIGNATURE_FETCH_TIMEOUT_MS) : null;
+        let res;
+        try {
+            res = await fetch(resolvePublicAssetUrl(SIGNATURE_FILE), {
+                credentials: 'same-origin',
+                signal: controller ? controller.signal : undefined,
+            });
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        if (!res || !res.ok) return null;
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const size = readPngSize(bytes) || readJpegSize(bytes);
+        if (!size || !size.w || !size.h) return null;
+        const isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
+        return { bytes, pixW: size.w, pixH: size.h, isPng };
+    } catch (err) {
+        console.warn(
+            '서명 이미지를 불러오지 못해 「(서명)」 글자로 대체합니다:',
+            err && err.message ? err.message : err
+        );
+        return null;
+    }
+};
+
+// 서명 칸 둘째 문단 — 글자처럼 취급(treatAsChar=1) 인라인 그림을 오른쪽 정렬 문단에 둔다
+const buildPlanSignatureParagraphXml = ({ pId, displayW, displayH, pixW, pixH, width, cellMarginX }) => {
+    const picXml = buildPicXml({
+        picId: 0,
+        itemId: SIGNATURE_ITEM_ID,
+        displayW,
+        displayH,
+        pixW,
+        pixH,
+        comment: '서명',
+    });
+    const innerWidth = Math.max(0, width - cellMarginX * 2 - PLAN_TEXT_INDENT * 2);
+    return (
+        `<hp:p id="${pId}" paraPrIDRef="${PLAN_PARA_RIGHT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
+        buildLinesegXml({
+            horzsize: innerWidth,
+            vertsize: displayH,
+            textheight: displayH,
+            baseline: Math.round(displayH * 0.85),
+            spacing: 0,
+        }) +
+        '</hp:p>'
+    );
+};
+
 // 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
-const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate }) => {
+const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, signature = null }) => {
     const [w0, w1, w2, w3, w4] = PLAN_COL_WIDTHS;
-    const cell = (opts) => buildCellXml({ fontScale: TABLE_FONT_SCALE, ...opts });
-    const signatureText = `${formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '')} (서명)`;
-    const infoTexts = [PLAN_TABLE_HEADERS.info, heritageTitle, PLAN_TABLE_HEADERS.owner, signatureText];
-    const infoWidths = [PLAN_INFO_COL2_WIDTH, w2, w3, w4];
-    const infoHeight = calcRowHeight(infoTexts, infoWidths, TABLE_ROW_OPTIONS);
+    // hasMargin="1" — 셀마다 지정한 hp:cellMargin(141 · 하단 제출 행 567)을 쓴다(hasMargin="0"이면 표 inMargin 로 떨어진다)
+    const planCellMargins = { cellMarginX: PLAN_CELL_MARGIN_X, cellMarginY: PLAN_CELL_MARGIN_Y, hasMargin: true };
+
+    // 머리글 칸 — 원본처럼 두 줄(「무형유산 / 명    칭」, 「보유자명/ / 전승교육사명」)
+    const infoHeadParas = (lines, charPrIDRef, vertsize, lineHeight) =>
+        lines.map((text) => ({
+            text,
+            paraPrIDRef: PLAN_PARA_CENTER,
+            charPrIDRef,
+            vertsize,
+            lineHeight,
+            indent: PLAN_TEXT_INDENT * 2,
+        }));
+
+    // 서명 칸 — 서명 이미지가 있으면 「한 자 이」 아래에 사인(기본), 없으면 「한 자 이 (서명)」 글자
+    const signName = formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '');
+    let signCellHeight = 0;
+    let signParagraphs = null;
+    let signParagraphXmls = null;
+    if (signature) {
+        const displayW = SIGNATURE_DISPLAY_W;
+        const displayH = Math.max(1, Math.round((displayW * signature.pixH) / signature.pixW));
+        signParagraphXmls = [
+            buildCellParagraphXml({
+                pId: ids.nextPid(),
+                text: signName,
+                paraPrIDRef: PLAN_PARA_RIGHT,
+                charPrIDRef: CHAR_PLAN_SIGN_14,
+                vertsize: PLAN_SIGN_VERTSIZE,
+                lineHeight: PLAN_SIGN_LINE_HEIGHT,
+                width: w4,
+                marginX: PLAN_CELL_MARGIN_X,
+                indent: PLAN_TEXT_INDENT * 2,
+            }),
+            buildPlanSignatureParagraphXml({
+                pId: ids.nextPid(),
+                displayW,
+                displayH,
+                pixW: signature.pixW,
+                pixH: signature.pixH,
+                width: w4,
+                cellMarginX: PLAN_CELL_MARGIN_X,
+            }),
+        ];
+        signCellHeight = PLAN_SIGN_LINE_HEIGHT + displayH;
+    } else {
+        // 서명 이미지를 못 불러오면 — 「한 자 이」 아래 「(서명)」 글자만 남긴다(오른쪽 정렬, 깨지지 않음)
+        signParagraphs = [signName, '(서명)'].map((text) => ({
+            text,
+            paraPrIDRef: PLAN_PARA_RIGHT,
+            charPrIDRef: CHAR_PLAN_SIGN_14,
+            vertsize: PLAN_SIGN_VERTSIZE,
+            lineHeight: PLAN_SIGN_LINE_HEIGHT,
+            indent: PLAN_TEXT_INDENT * 2,
+        }));
+        signCellHeight = signParagraphs.length * PLAN_SIGN_LINE_HEIGHT;
+    }
+
+    // 정보표 머리글 행 높이 — 두 줄짜리 11pt(2860) / 10pt(2600) / 서명 칸 중 가장 큰 값
+    const infoHeight =
+        Math.max(
+            PLAN_TABLE_HEADERS.info.length * PLAN_HEAD_LINE_HEIGHT,
+            PLAN_TABLE_HEADERS.owner.length * PLAN_BODY_LINE_HEIGHT,
+            signCellHeight
+        ) +
+        PLAN_CELL_MARGIN_Y * 2 +
+        ROW_PADDING_Y;
 
     // ── 월별 행 높이 ────────────────────────────────────────────────────────
     // 병합 구간(예: 1~3월, 4~8월, 11~12월)은 오른쪽 세부계획 칸 내용에 필요한 총 높이를
     // 구간의 월 수(rowSpan)로 똑같이 나눠 모든 월 행에 같은 높이를 준다.
-    // (첫 월 행만 길어지고 나머지 월 행이 좁아지던 문제 수정)
-    const baseMonthH = calcRowHeight(['12월'], [w1], TABLE_ROW_OPTIONS);
+    // 10pt · 줄간격 130%(1300hu) · 왼쪽 300 기준으로 다시 계산한다.
+    const monthRowOptions = {
+        fontScale: 1,
+        lineHeight: PLAN_BODY_LINE_HEIGHT,
+        marginX: PLAN_CELL_MARGIN_X,
+        indent: PLAN_TEXT_INDENT * 2,
+    };
+    const baseMonthH = calcRowHeight(['12월'], [w1], monthRowOptions);
     const groups = groupConsecutiveMonths(months);
     const rowHeights = new Array(12).fill(baseMonthH);
     groups.forEach((group) => {
-        const textH = calcRowHeight([group.text], [PLAN_TEXT_WIDTH], TABLE_ROW_OPTIONS);
+        const textH = calcRowHeight([group.text], [PLAN_TEXT_WIDTH], monthRowOptions);
         const totalH = Math.max(textH, group.count * baseMonthH);
         const perRow = Math.ceil(totalH / group.count);
         for (let k = 0; k < group.count; k += 1) rowHeights[group.start + k] = perRow;
     });
     const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
 
-    // ── 맨 마지막 병합 셀: 제출 문구(조례 문구 → 빈 줄 → 날짜(우측) → 대전광역시장 귀하) ──
-    // 표 바깥 문단에서 표 안의 마지막 행(전체 열 병합)으로 옮겼다.
-    const submitText = `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이\n${planYear}년도 전수교육 계획서를 제출합니다.`;
+    // ── 맨 마지막 병합 셀: 제출 문구(조례 문구 → 빈 줄 → 날짜(우측) → 빈 줄 → 대전광역시장 귀하) ──
+    // 원본 2부 14~16행(조례 11pt / 날짜 9pt / 귀하 13pt)을 하나의 병합 셀 안에 같은 서식으로 담는다.
+    // 조례 문구는 원본처럼 첫 줄 앞에 공백이 있고 왼쪽 300 들여쓰기를 한다(첫 줄 들여쓰기).
+    const submitText = ` 「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이\n${planYear}년도 전수교육 계획서를 제출합니다.`;
     const submitParas = [
-        { text: submitText, paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
-        { text: '', paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
-        { text: formatKoreanDate(reportDate), paraPrIDRef: PARA_RIGHT, charPrIDRef: 7 },
-        { text: '', paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
-        { text: '대전광역시장 귀하', paraPrIDRef: PARA_LEFT, charPrIDRef: 8 },
-    ].map((para) => ({ ...para, vertsize: 900, lineHeight: TABLE_LINE_HEIGHT, fontScale: TABLE_FONT_SCALE }));
-    const submitLines = submitParas.reduce(
-        (sum, para) => sum + countWrappedLines(para.text, PLAN_TABLE_WIDTH, TABLE_FONT_SCALE),
-        0
-    );
-    const submitHeight = submitLines * TABLE_LINE_HEIGHT + CELL_MARGIN_Y * 2 + ROW_PADDING_Y;
+        {
+            text: submitText,
+            paraPrIDRef: PLAN_PARA_SUBMIT,
+            charPrIDRef: CHAR_PLAN_HEAD_11,
+            vertsize: PLAN_HEAD_VERTSIZE,
+            lineHeight: PLAN_HEAD_LINE_HEIGHT,
+            indent: PLAN_TEXT_INDENT * 2,
+        },
+        {
+            text: '',
+            paraPrIDRef: PLAN_PARA_CENTER,
+            charPrIDRef: 7,
+            vertsize: PLAN_DATE_VERTSIZE,
+            lineHeight: PLAN_DATE_LINE_HEIGHT,
+            indent: PLAN_TEXT_INDENT * 2,
+        },
+        {
+            text: formatKoreanDate(reportDate),
+            paraPrIDRef: PLAN_PARA_RIGHT,
+            charPrIDRef: 7,
+            vertsize: PLAN_DATE_VERTSIZE,
+            lineHeight: PLAN_DATE_LINE_HEIGHT,
+            indent: PLAN_TEXT_INDENT * 2,
+        },
+        {
+            text: '',
+            paraPrIDRef: PLAN_PARA_BLANK8,
+            charPrIDRef: CHAR_PLAN_BLANK_8,
+            vertsize: PLAN_BLANK8_VERTSIZE,
+            lineHeight: PLAN_BLANK8_LINE_HEIGHT,
+            indent: PLAN_BLANK8_INDENT * 2,
+        },
+        {
+            text: '대전광역시장 귀하',
+            paraPrIDRef: PLAN_PARA_MAYOR,
+            charPrIDRef: CHAR_PLAN_MAYOR_13,
+            vertsize: PLAN_MAYOR_VERTSIZE,
+            lineHeight: PLAN_MAYOR_LINE_HEIGHT,
+            indent: PLAN_MAYOR_INDENT * 2,
+        },
+    ];
+    const submitHeight =
+        submitParas.reduce((sum, para) => {
+            const lines = countWrappedLines(
+                para.text,
+                PLAN_TABLE_WIDTH - para.indent,
+                1,
+                PLAN_SUBMIT_CELL_MARGIN_X
+            );
+            return sum + Math.max(1, lines) * para.lineHeight;
+        }, 0) +
+        PLAN_CELL_MARGIN_Y * 2 +
+        ROW_PADDING_Y;
 
     const tableHeight = infoHeight + monthsTotalH + submitHeight;
     const totalRows = 1 + 12 + 1;
 
     const rowsXml = [];
+    // 정보표 머리글 행 (rowAddr 0)
     rowsXml.push(
-        `<hp:tr>${[
-            cell({
-                pId: ids.nextPid(),
-                text: infoTexts[0],
-                colAddr: 0,
-                rowAddr: 0,
-                colSpan: 2,
-                width: infoWidths[0],
-                height: infoHeight,
-                bold: true,
-                borderFillIDRef: BF_IDS.PLAN_INFO_L,
-            }),
-            cell({
-                pId: ids.nextPid(),
-                text: infoTexts[1],
-                colAddr: 2,
-                rowAddr: 0,
-                width: infoWidths[1],
-                height: infoHeight,
-                bold: true,
-                borderFillIDRef: BF_IDS.PLAN_INFO_M,
-            }),
-            cell({
-                pId: ids.nextPid(),
-                text: infoTexts[2],
-                colAddr: 3,
-                rowAddr: 0,
-                width: infoWidths[2],
-                height: infoHeight,
-                bold: true,
-                borderFillIDRef: BF_IDS.PLAN_INFO_M,
-            }),
-            cell({
-                pId: ids.nextPid(),
-                text: infoTexts[3],
-                colAddr: 4,
-                rowAddr: 0,
-                width: infoWidths[3],
-                height: infoHeight,
-                alignCenter: true,
-                borderFillIDRef: BF_IDS.PLAN_INFO_R,
-            }),
-        ].join('')}</hp:tr>`
+        `<hp:tr>${
+            [
+                buildRichCellXml({
+                    pIds: PLAN_TABLE_HEADERS.info.map(() => ids.nextPid()),
+                    paragraphs: infoHeadParas(
+                        PLAN_TABLE_HEADERS.info,
+                        CHAR_PLAN_HEAD_11,
+                        PLAN_HEAD_VERTSIZE,
+                        PLAN_HEAD_LINE_HEIGHT
+                    ),
+                    colAddr: 0,
+                    rowAddr: 0,
+                    colSpan: 2,
+                    width: PLAN_INFO_COL2_WIDTH,
+                    height: infoHeight,
+                    borderFillIDRef: BF_IDS.PLAN_INFO_L,
+                    ...planCellMargins,
+                }),
+                buildRichCellXml({
+                    pIds: [ids.nextPid()],
+                    paragraphs: [
+                        {
+                            text: heritageTitle,
+                            paraPrIDRef: PLAN_PARA_CENTER,
+                            charPrIDRef: CHAR_PLAN_HEAD_11,
+                            vertsize: PLAN_HEAD_VERTSIZE,
+                            lineHeight: PLAN_HEAD_LINE_HEIGHT,
+                            indent: PLAN_TEXT_INDENT * 2,
+                        },
+                    ],
+                    colAddr: 2,
+                    rowAddr: 0,
+                    width: w2,
+                    height: infoHeight,
+                    borderFillIDRef: BF_IDS.PLAN_INFO_M,
+                    ...planCellMargins,
+                }),
+                buildRichCellXml({
+                    pIds: PLAN_TABLE_HEADERS.owner.map(() => ids.nextPid()),
+                    paragraphs: infoHeadParas(PLAN_TABLE_HEADERS.owner, 0, PLAN_BODY_VERTSIZE, PLAN_BODY_LINE_HEIGHT),
+                    colAddr: 3,
+                    rowAddr: 0,
+                    width: w3,
+                    height: infoHeight,
+                    borderFillIDRef: BF_IDS.PLAN_INFO_M,
+                    ...planCellMargins,
+                }),
+                buildRichCellXml({
+                    pIds: signParagraphs ? signParagraphs.map(() => ids.nextPid()) : [],
+                    paragraphs: signParagraphs || undefined,
+                    paragraphXmls: signParagraphXmls,
+                    colAddr: 4,
+                    rowAddr: 0,
+                    width: w4,
+                    height: infoHeight,
+                    borderFillIDRef: BF_IDS.PLAN_INFO_R,
+                    ...planCellMargins,
+                }),
+            ].join('')
+        }</hp:tr>`
     );
 
     const groupAtStart = new Map(groups.map((group) => [group.start, group]));
@@ -1474,46 +1793,73 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate })
         const cells = [];
         if (i === 0) {
             cells.push(
-                cell({
-                    pId: ids.nextPid(),
-                    text: PLAN_TABLE_HEADERS.detail,
+                buildRichCellXml({
+                    pIds: [ids.nextPid()],
+                    paragraphs: [
+                        {
+                            text: PLAN_TABLE_HEADERS.detail,
+                            paraPrIDRef: PLAN_PARA_CENTER,
+                            charPrIDRef: CHAR_PLAN_HEAD_11,
+                            vertsize: PLAN_HEAD_VERTSIZE,
+                            lineHeight: PLAN_HEAD_LINE_HEIGHT,
+                            indent: PLAN_TEXT_INDENT * 2,
+                        },
+                    ],
                     colAddr: 0,
                     rowAddr,
                     rowSpan: 12,
                     width: w0,
                     height: monthsTotalH,
-                    bold: true,
                     borderFillIDRef: BF_IDS.PLAN_LEFT,
+                    ...planCellMargins,
                 })
             );
         }
         cells.push(
-            cell({
-                pId: ids.nextPid(),
-                text: `${i + 1}월`,
+            buildRichCellXml({
+                pIds: [ids.nextPid()],
+                paragraphs: [
+                    {
+                        text: `${i + 1}월`,
+                        paraPrIDRef: PLAN_PARA_CENTER,
+                        charPrIDRef: 0,
+                        vertsize: PLAN_BODY_VERTSIZE,
+                        lineHeight: PLAN_BODY_LINE_HEIGHT,
+                        indent: PLAN_TEXT_INDENT * 2,
+                    },
+                ],
                 colAddr: 1,
                 rowAddr,
                 width: w1,
                 height: rowHeights[i],
-                bold: true,
                 borderFillIDRef: BF_IDS.PLAN_INNER,
+                ...planCellMargins,
             })
         );
         const group = groupAtStart.get(i);
         if (group) {
             const groupHeight = rowHeights.slice(i, i + group.count).reduce((sum, h) => sum + h, 0);
             cells.push(
-                cell({
-                    pId: ids.nextPid(),
-                    text: group.text,
+                buildRichCellXml({
+                    pIds: [ids.nextPid()],
+                    paragraphs: [
+                        {
+                            text: group.text,
+                            paraPrIDRef: PLAN_PARA_BODY,
+                            charPrIDRef: CHAR_PLAN_BODY,
+                            vertsize: PLAN_BODY_VERTSIZE,
+                            lineHeight: PLAN_BODY_LINE_HEIGHT,
+                            indent: PLAN_TEXT_INDENT * 2,
+                        },
+                    ],
                     colAddr: 2,
                     rowAddr,
                     colSpan: 3,
                     rowSpan: group.count,
                     width: PLAN_TEXT_WIDTH,
                     height: groupHeight,
-                    alignCenter: false,
                     borderFillIDRef: BF_IDS.PLAN_RIGHT,
+                    ...planCellMargins,
                 })
             );
         }
@@ -1532,6 +1878,9 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate })
             width: PLAN_TABLE_WIDTH,
             height: submitHeight,
             borderFillIDRef: BF_IDS.PLAN_SUBMIT,
+            cellMarginX: PLAN_SUBMIT_CELL_MARGIN_X,
+            cellMarginY: PLAN_CELL_MARGIN_Y,
+            hasMargin: true,
         })}</hp:tr>`
     );
 
@@ -1543,60 +1892,74 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate })
             `<hp:sz width="${PLAN_TABLE_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
             '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
             '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
-            '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+            '<hp:inMargin left="141" right="141" top="141" bottom="141"/>' +
             `${rowsXml.join('\n        ')}` +
             '</hp:tbl>',
     };
 };
 
-// 1부 머리 정보표 — 테두리 없는 3열 2행 표.
-//   왼쪽 칸 : 「무형유산 명칭 : 가 곡」 (2행 병합)
-//   가운데  : 「보유자명/전승교육사명 :」 (2행 병합)
-//   오른쪽  : 1행 「한 자 이 보유자」 · 2행 「김 재 락 전승교육사」
-// → 두 이름이 같은 열 왼쪽 끝에서 시작해 한컴 한글·뷰어 어디서나 세로줄이 픽셀 단위로 맞는다.
-const buildInfoHeaderTableXml = (ids, { heritageTitle }) => {
-    const infoText = `무형유산 명칭 : ${heritageTitle}`;
+// 1부 머리 정보표 — 원본 1부처럼 「무형유산 명칭 : 가 곡」 다음 줄에 「보유자명/전승교육사명 :」 과
+//   두 이름(「한 자 이 보유자」 / 「김 재 락 전승교육사」)이 세로로 같은 x 위치에서 시작한다.
+//   무테두리 2열 1행 표: 왼쪽 칸 = 라벨, 오른쪽 칸 = 이름 두 줄(문단 2개).
+//   원본 charPr 18(11pt 굵게) · 원본 230% 줄간격(줄높이 2530hu) · 왼쪽 정렬.
+const INFO_HEAD_CHARPR = CHAR_REPORT_HEAD_11;
+const INFO_HEAD_VERTSIZE = 1100; // 11pt
+const INFO_HEAD_LINE_HEIGHT = 2530; // 230% 줄간격 (글자 1100 + 1430)
+
+const buildInfoHeaderTableXml = (ids) => {
     const ownerLabel = '보유자명/전승교육사명 :';
     const names = INSTRUCTORS.map((instructor) => `${formatSpacedName(instructor.name)} ${instructor.role}`);
     if (names.length < 2) names.push('');
 
-    const rowH = 1600; // 10pt 한 줄 (글자 1000 + 줄간격 600)
-    const w0 = textWidthOf(infoText) + 1200;
-    let w1 = textWidthOf(ownerLabel) + 900;
-    const nameMax = Math.max(textWidthOf(names[0]), textWidthOf(names[1]));
-    let w2 = TOTAL_WIDTH - w0 - w1;
-    if (w2 < nameMax + 600) {
-        w2 = nameMax + 600;
-        w1 = TOTAL_WIDTH - w0 - w2;
-    }
-    const cellText = (text, extra) =>
-        buildRichCellXml({
-            pIds: [ids.nextPid()],
-            paragraphs: [{ text, paraPrIDRef: PARA_LEFT, charPrIDRef: 1, vertsize: 1000, lineHeight: null, fontScale: 1 }],
-            borderFillIDRef: BF_IDS.BORDERLESS,
-            vertAlign: 'TOP',
-            cellMarginX: 0,
-            cellMarginY: 0,
-            ...extra,
-        });
+    const rowH = INFO_HEAD_LINE_HEIGHT; // 11pt 한 줄 (글자 1100 + 230% 줄간격 1430)
+    // 왼쪽 칸 = 라벨 폭(11pt 로 환산) + 두 칸 띄움 — 원본처럼 「:」 뒤 약 2칸 뒤에서 이름이 시작한다
+    const labelWidth = Math.round(textWidthOf(ownerLabel) * (INFO_HEAD_VERTSIZE / 1000)) + 800;
+    const w0 = Math.min(TOTAL_WIDTH - 6000, Math.max(labelWidth, 6000));
+    const w1 = TOTAL_WIDTH - w0;
 
-    const row0 = `<hp:tr>${[
-        cellText(infoText, { colAddr: 0, rowAddr: 0, rowSpan: 2, width: w0, height: rowH * 2 }),
-        cellText(ownerLabel, { colAddr: 1, rowAddr: 0, rowSpan: 2, width: w1, height: rowH * 2 }),
-        cellText(names[0], { colAddr: 2, rowAddr: 0, width: w2, height: rowH }),
-    ].join('')}</hp:tr>`;
-    const row1 = `<hp:tr>${cellText(names[1], { colAddr: 2, rowAddr: 1, width: w2, height: rowH })}</hp:tr>`;
+    const para = (text) => ({
+        text,
+        paraPrIDRef: PARA_LEFT,
+        charPrIDRef: INFO_HEAD_CHARPR,
+        vertsize: INFO_HEAD_VERTSIZE,
+        lineHeight: INFO_HEAD_LINE_HEIGHT,
+        indent: 0,
+    });
+
+    const labelCell = buildRichCellXml({
+        pIds: [ids.nextPid()],
+        paragraphs: [para(ownerLabel)],
+        colAddr: 0,
+        rowAddr: 0,
+        width: w0,
+        height: rowH * Math.max(2, names.length),
+        borderFillIDRef: BF_IDS.BORDERLESS,
+        vertAlign: 'TOP',
+        cellMarginX: 0,
+        cellMarginY: 0,
+    });
+    const namesCell = buildRichCellXml({
+        pIds: names.map(() => ids.nextPid()),
+        paragraphs: names.map(para),
+        colAddr: 1,
+        rowAddr: 0,
+        width: w1,
+        height: rowH * Math.max(2, names.length),
+        borderFillIDRef: BF_IDS.BORDERLESS,
+        vertAlign: 'TOP',
+        cellMarginX: 0,
+        cellMarginY: 0,
+    });
 
     return {
-        height: rowH * 2,
+        height: rowH * Math.max(2, names.length),
         xml:
-            `<hp:tbl id="3" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="2" colCnt="3" cellSpacing="0" borderFillIDRef="${BF_IDS.BORDERLESS}" noAdjust="0">` +
-            `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${rowH * 2}" heightRelTo="ABSOLUTE" protect="0"/>` +
+            `<hp:tbl id="3" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="1" colCnt="2" cellSpacing="0" borderFillIDRef="${BF_IDS.BORDERLESS}" noAdjust="0">` +
+            `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${rowH * Math.max(2, names.length)}" heightRelTo="ABSOLUTE" protect="0"/>` +
             '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
             '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
             '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
-            row0 +
-            row1 +
+            `<hp:tr>${labelCell}${namesCell}</hp:tr>` +
             '</hp:tbl>',
     };
 };
@@ -1607,10 +1970,8 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         return null;
     }
 
-    const reportDate =
-        options.reportDate instanceof Date && !Number.isNaN(options.reportDate.getTime())
-            ? options.reportDate
-            : new Date();
+    // 제출 날짜 — 접속한 날짜가 아니라 설정의 「제출 날짜」로 고정한다(기본 2026-12-22).
+    const reportDate = resolveSubmissionDate(options.reportSettings);
     const requestedYear = Number(options.year);
     const year =
         Number.isFinite(requestedYear) && requestedYear > 0
@@ -1620,6 +1981,20 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const heritageTitle = resolveHeritageTitle(options);
     const heritageName = heritageShortName(heritageTitle);
     const plan = resolvePlanSettings(options.reportSettings);
+
+    // 2부 계획서 서명(public/signature-hanjayee.png) — 못 불러오면 null 로 넘어가 「(서명)」 글자가 남는다
+    const signature = await loadSignatureAsset();
+    const binDataEntries = [];
+    const photoManifestItems = [];
+    if (signature) {
+        const fileName = `signature-hanjayee.${signature.isPng ? 'png' : 'jpg'}`;
+        binDataEntries.push({ name: `BinData/${fileName}`, content: signature.bytes });
+        photoManifestItems.push(
+            `<opf:item id="${SIGNATURE_ITEM_ID}" href="BinData/${fileName}" media-type="${
+                signature.isPng ? 'image/png' : 'image/jpeg'
+            }" isEmbeded="1"/>`
+        );
+    }
 
     const yearLectures = lectures.filter((lecture) => lectureYearOf(lecture) === year);
     const targetLectures = yearLectures.length > 0 ? yearLectures : lectures;
@@ -1798,7 +2173,8 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
 
     // -----------------------------------------------------------------------
-    // 1부 문단: 제목 → 빈 줄 → 명칭·보유자 정보표(무테두리) → 실적 표 → 빈 줄 → 조례 제출 문구 → 빈 줄 → 날짜 → 빈 줄 → 귀하
+    // 1부 문단: 제목 → 빈 줄 → 「무형유산 명칭 : 가 곡」 → 「보유자명/전승교육사명 :」+이름 두 줄(무테두리 표)
+    //           → 실적 표 → 빈 줄 → 조례 제출 문구 → 빈 줄 → 날짜 → 빈 줄 → 귀하
     // -----------------------------------------------------------------------
     let part1Xml = '';
     part1Xml += buildParagraphXml(pTitle, {
@@ -1817,14 +2193,22 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         vertsize: 1600,
         spacing: 960,
     });
-    const infoHeader = buildInfoHeaderTableXml(ids, { heritageTitle });
+    // 원본처럼 「무형유산 명칭 : 가 곡」은 한 줄, 다음 줄에 「보유자명/전승교육사명 :」 (11pt 굵게 · 230% 줄간격)
+    part1Xml += buildParagraphXml(ids.nextPid(), {
+        paraPr: PARA_LEFT,
+        charPr: INFO_HEAD_CHARPR,
+        text: `무형유산 명칭 : ${heritageTitle}`,
+        vertsize: INFO_HEAD_VERTSIZE,
+        spacing: INFO_HEAD_LINE_HEIGHT - INFO_HEAD_VERTSIZE,
+    });
+    const infoHeader = buildInfoHeaderTableXml(ids);
     part1Xml +=
         `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         '<hp:run charPrIDRef="0">' +
         infoHeader.xml +
-        '<hp:t> </hp:t>' +
+        '<hp:t/>' +
         '</hp:run>' +
-        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        buildTableParagraphLinesegXml(infoHeader.height) +
         '</hp:p>';
     part1Xml +=
         `<hp:p id="${pTable}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
@@ -1836,9 +2220,9 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
         `${rowsXml.join('\n        ')}` +
         '</hp:tbl>' +
-        '<hp:t> </hp:t>' +
+        '<hp:t/>' +
         '</hp:run>' +
-        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        buildTableParagraphLinesegXml(tableHeight) +
         '</hp:p>';
 
     part1Xml += buildParagraphXml(ids.nextPid(), { text: '' });
@@ -1862,6 +2246,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         months: plan.months,
         planYear: nextYear,
         reportDate,
+        signature,
     });
 
     let part2Xml = '';
@@ -1877,9 +2262,9 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         '<hp:run charPrIDRef="0">' +
         planTable.xml +
-        '<hp:t> </hp:t>' +
+        '<hp:t/>' +
         '</hp:run>' +
-        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        buildTableParagraphLinesegXml(planTable.height) +
         '</hp:p>';
 
     const sectionXml =
@@ -1893,9 +2278,9 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         `${title}\r\n${previewLines.join('\r\n')}\r\n` +
         `\r\n[${nextYear}년 전수교육 계획서]\r\n` +
         plan.months.map((_, i) => `${i + 1}월`).join(', ') +
-        '\r\n';
+        `\r\n제출일 ${formatKoreanDate(reportDate)}\r\n`;
 
-    return assembleHwpxBlob({ title, sectionXml, previewText });
+    return assembleHwpxBlob({ title, sectionXml, binDataEntries, photoManifestItems, previewText });
 };
 
 // ===========================================================================

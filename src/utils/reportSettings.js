@@ -1,5 +1,7 @@
 // 보고서(한글 .hwpx) 설정 — 브라우저 localStorage 에 기억한다.
 //   · part2Title / part3Title : 사진 페이지 제목 (기존 설정 그대로 보관)
+//   · submissionDate          : 문서에 찍는 고정 제출 날짜 (YYYY-MM-DD, 기본 '2026-12-22')
+//                               접속한 날의 날짜로 바뀌지 않는다 — 설정의 「제출 날짜」에서 바꾼다
 //   · planScheduleText        : 내년도 전수교육 계획서 공통 일정 (한 줄)
 //   · planDefaultText         : 계획서 월별 기본 문구 (여러 줄)
 //   · planItems               : 12개월 추가 메모 (빈 문자열이면 없음)
@@ -8,6 +10,7 @@
 export const REPORT_SETTINGS_KEY = 'hanjayee_report_settings';
 export const DEFAULT_PART2_TITLE = '전수장학생 사진';
 export const DEFAULT_PART3_TITLE = '전승사진';
+export const DEFAULT_SUBMISSION_DATE = '2026-12-22';
 
 export const DEFAULT_PLAN_SCHEDULE = '매주 목요일 오후 2시~4시 이수자 및 전수자 개별교육';
 
@@ -40,12 +43,40 @@ export const DEFAULT_PLAN_NOTES = [
 export const DEFAULT_REPORT_SETTINGS = {
     part2Title: DEFAULT_PART2_TITLE,
     part3Title: DEFAULT_PART3_TITLE,
+    submissionDate: DEFAULT_SUBMISSION_DATE,
     planScheduleText: DEFAULT_PLAN_SCHEDULE,
     planDefaultText: DEFAULT_PLAN_TEXT,
     planItems: DEFAULT_PLAN_NOTES,
 };
 
 const asText = (value, fallback) => (typeof value === 'string' ? value : fallback);
+
+// 'YYYY-MM-DD' 형식이고 실제 존재하는 날짜인지
+const SUBMISSION_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const asSubmissionDate = (value) => {
+    if (typeof value !== 'string') return DEFAULT_SUBMISSION_DATE;
+    const m = SUBMISSION_DATE_RE.exec(value.trim());
+    if (!m) return DEFAULT_SUBMISSION_DATE;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const probe = new Date(y, mo - 1, d);
+    if (probe.getFullYear() !== y || probe.getMonth() !== mo - 1 || probe.getDate() !== d) {
+        return DEFAULT_SUBMISSION_DATE;
+    }
+    return `${m[1]}-${m[2]}-${m[3]}`;
+};
+
+/** 설정의 제출 날짜('YYYY-MM-DD')를 그날 자정의 Date 로 — 없거나 잘못되면 기본 2026-12-22 */
+export const resolveSubmissionDate = (settings) => {
+    const raw = settings && typeof settings === 'object' ? settings.submissionDate : settings;
+    const [y, m, d] = asSubmissionDate(raw).split('-').map(Number);
+    return new Date(y, m - 1, d);
+};
+
+/** 설정의 제출 날짜를 'YYYY년 M월 D일' 로 — 설정 화면 안내용 */
+export const formatSubmissionDate = (settings) => {
+    const date = resolveSubmissionDate(settings);
+    return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일`;
+};
 
 const asPlanItems = (value) => {
     if (!Array.isArray(value)) return [...DEFAULT_PLAN_NOTES];
@@ -55,6 +86,7 @@ const asPlanItems = (value) => {
 export const normalizeReportSettings = (raw) => ({
     part2Title: asText(raw && raw.part2Title, DEFAULT_PART2_TITLE),
     part3Title: asText(raw && raw.part3Title, DEFAULT_PART3_TITLE),
+    submissionDate: asSubmissionDate(raw && raw.submissionDate),
     planScheduleText: asText(raw && raw.planScheduleText, DEFAULT_PLAN_SCHEDULE),
     planDefaultText: asText(raw && raw.planDefaultText, DEFAULT_PLAN_TEXT),
     planItems: asPlanItems(raw && raw.planItems),
@@ -78,6 +110,7 @@ export const saveReportSettings = (settings) => {
             JSON.stringify({
                 part2Title: normalized.part2Title.trim(),
                 part3Title: normalized.part3Title.trim(),
+                submissionDate: normalized.submissionDate,
                 planScheduleText: normalized.planScheduleText.trim(),
                 planDefaultText: normalized.planDefaultText.trim(),
                 planItems: normalized.planItems,
