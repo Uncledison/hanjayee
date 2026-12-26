@@ -1,5 +1,6 @@
 import { format, parseISO } from 'date-fns';
 import { resolvePartTitles } from './reportSettings';
+import { formatStudentCaption } from './studentRoles';
 
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
@@ -18,7 +19,7 @@ const CELL_MARGIN_Y = 141;
 //   텍스트 위계는 1부 제목·본문과 맞춘다:
 //     제목  '전수장학생 사진'  16pt 굵게 #000000 (1부 제목과 동일 · 2부 맨 처음 1번만)
 //     날짜  '2026. 1. 10.'     12pt 굵게 #111111 (왼쪽 정렬 · 날짜가 바뀔 때마다)
-//     캡션  '김영미 전수장학생' 10pt 보통 #222222 (가운데 정렬 · 장소·행사명 없음)
+//     캡션  '송철규 전수장학생'(전수장학생 5명) · '김영미'(일반 회원·게스트) · '단체'  10pt 보통 #222222 (가운데 정렬 · 장소·행사명 없음)
 //   한 쪽에는 사진을 딱 2장만 둔다. 3번째·5번째… 사진 차례에 pageBreak="1"을 걸어
 //   (새 날짜 문단이 앞에 있으면 그 날짜 문단에) 강제로 다음 쪽을 시작한다.
 //   빈 줄(실제 빈 <hp:p> 1개, 1200 hu ≈ 4.2mm)은
@@ -658,9 +659,9 @@ const computePhotoDisplay = (pixW, pixH) => {
 };
 
 const buildPhotoCaption = ({ photo }) => {
-    // 개인 강습: "{이름} 전수장학생" / 단체 사진: "단체" — 장소·행사명은 넣지 않는다.
-    const name = photo.attendee_name ? String(photo.attendee_name).trim() : '';
-    return name ? `${name} 전수장학생` : '단체';
+    // 전수장학생 5명: "{이름} 전수장학생" / 일반 회원·게스트: "{이름}" / 단체 사진(빈 이름): "단체"
+    // — 장소·행사명은 넣지 않는다.
+    return formatStudentCaption(photo.attendee_name);
 };
 
 // 한컴오피스가 저장하는 그림 개체(hp:pic) 순서·태그를 그대로 따른다.

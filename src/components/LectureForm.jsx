@@ -2,14 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import { compressImage } from '../utils/imageCompress';
-
-const FIXED_ATTENDEES = [
-    '한자이', '김재락', '김춘교', '원성원', '황기영',
-    '김영미', '윤혜림', '김형곤', '구여필', '노연정',
-    '김나혜', '이주영', '이승재', '장동재', '박준영',
-    '김소연', '송영숙', '조재석', '송철규', '정유정',
-    '이아름', '김민정'
-];
+import {
+    FIXED_ATTENDEES,
+    SCHOLARSHIP_STUDENTS,
+    REGULAR_MEMBERS,
+} from '../utils/studentRoles';
 
 const DEFAULT_LOCATION = '가곡전수소';
 const CATEGORIES = ['교육', '전체모임', '전수발표회'];
@@ -362,6 +359,32 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         ...(showGroupPhotoCard ? [{ value: GROUP_TARGET, label: GROUP_LABEL }] : []),
     ];
 
+    // 참석자 명단 버튼 하나 — 전수장학생·일반 회원 두 묶음이 같은 모양을 쓴다.
+    const renderAttendeeButton = (name) => {
+        const selected = formData.attendees.includes(name);
+        // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 선택된 참석자에만 작은 카메라 표시
+        const showPhotoBadge = selected && countForTarget(name) > 0;
+        return (
+            <button
+                key={name}
+                type="button"
+                data-attendee={name}
+                data-has-photo={showPhotoBadge ? 'true' : 'false'}
+                aria-pressed={selected}
+                onClick={() => handleAttendeeClick(name)}
+                className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-0.5 min-w-0 ${selected
+                    ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
+                    : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+            >
+                <span className="truncate">{name}</span>
+                {showPhotoBadge && (
+                    <Camera size={11} data-photo-badge className={`shrink-0 ${selected ? 'text-indigo-200' : 'text-indigo-500'}`} />
+                )}
+            </button>
+        );
+    };
+
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-slate-900/20 backdrop-blur-sm animate-fade-in">
             <div className="w-full max-w-sm sm:max-w-md bg-white rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[88dvh]">
@@ -545,31 +568,26 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                     </span>
                                 </div>
                             </div>
-                            <div className="grid grid-cols-4 gap-1.5">
-                                {FIXED_ATTENDEES.map(name => {
-                                    const selected = formData.attendees.includes(name);
-                                    // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 선택된 참석자에만 작은 카메라 표시
-                                    const showPhotoBadge = selected && countForTarget(name) > 0;
-                                    return (
-                                        <button
-                                            key={name}
-                                            type="button"
-                                            data-attendee={name}
-                                            data-has-photo={showPhotoBadge ? 'true' : 'false'}
-                                            aria-pressed={selected}
-                                            onClick={() => handleAttendeeClick(name)}
-                                            className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-0.5 min-w-0 ${selected
-                                                ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
-                                                : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-                                                }`}
-                                        >
-                                            <span className="truncate">{name}</span>
-                                            {showPhotoBadge && (
-                                                <Camera size={11} data-photo-badge className={`shrink-0 ${selected ? 'text-indigo-200' : 'text-indigo-500'}`} />
-                                            )}
-                                        </button>
-                                    );
-                                })}
+                            {/* 참석자 명단 — 위: 전수장학생 5명(ㄱㄴㄷ) / 아래: 일반 회원(ㄱㄴㄷ) */}
+                            <div className="space-y-2">
+                                <div data-attendee-group="scholarship">
+                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수장학생</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{SCHOLARSHIP_STUDENTS.length}명</span>
+                                    </div>
+                                    <div className="grid grid-cols-5 gap-1.5">
+                                        {SCHOLARSHIP_STUDENTS.map(name => renderAttendeeButton(name))}
+                                    </div>
+                                </div>
+                                <div data-attendee-group="regular" className="pt-2 border-t border-slate-100">
+                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">일반 회원</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{REGULAR_MEMBERS.length}명</span>
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                        {REGULAR_MEMBERS.map(name => renderAttendeeButton(name))}
+                                    </div>
+                                </div>
                             </div>
                         </div>
 
