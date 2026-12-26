@@ -123,6 +123,9 @@ const charOffsetWidth = (ch) => {
     return isWide ? 1000 : 560;
 };
 
+// 글자 폭 합 — 무테두리 머리 정보표의 열 너비 계산용 (10pt 기준 HWPUNIT)
+const textWidthOf = (text) => [...String(text ?? '')].reduce((sum, ch) => sum + charOffsetWidth(ch), 0);
+
 // 셀 안에서 줄바꿈되었을 때의 줄 시작 위치(UTF-16 인덱스)를 보수적으로 계산한다.
 // '\n' 은 <hp:lineBreak/> 로 들어가므로 글자 폭과 상관없이 무조건 새 줄을 시작한다.
 // fontScale(예: 9pt 표 = 0.9) 이 1보다 작으면 글자 폭이 그만큼 작아진 것으로 보고 더 많은 글자가 들어간다.
@@ -297,12 +300,21 @@ const buildFontfacesXml = () => {
     );
 };
 
-const buildBorderFillXml = (id, { line = 'NONE', width = '0.1 mm', fill = null } = {}) => {
-    const side = `<hh:leftBorder type="${line}" width="${width}" color="#000000"/>` +
-        `<hh:rightBorder type="${line}" width="${width}" color="#000000"/>` +
-        `<hh:topBorder type="${line}" width="${width}" color="#000000"/>` +
-        `<hh:bottomBorder type="${line}" width="${width}" color="#000000"/>` +
-        `<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>`;
+// 테두리 한 변 — [type, width, color]
+const BF_BLACK = '#000000';
+const BF_GRAY = '#787878';
+const bfSolid = (width, color = BF_BLACK) => ['SOLID', width, color];
+const bfNone = (width = '0.1 mm') => ['NONE', width, BF_BLACK];
+
+const buildBorderFillXml = (id, { line = 'NONE', width = '0.1 mm', fill = null, sides = null } = {}) => {
+    const left = sides ? sides.left : [line, width, BF_BLACK];
+    const right = sides ? sides.right : [line, width, BF_BLACK];
+    const top = sides ? sides.top : [line, width, BF_BLACK];
+    const bottom = sides ? sides.bottom : [line, width, BF_BLACK];
+    const side = (tag, [type, w, color]) => `<hh:${tag} type="${type}" width="${w}" color="${color}"/>`;
+    const sideXml =
+        side('leftBorder', left) + side('rightBorder', right) + side('topBorder', top) + side('bottomBorder', bottom) +
+        '<hh:diagonal type="SOLID" width="0.1 mm" color="#000000"/>';
     const fillXml = fill
         ? `<hc:fillBrush><hc:winBrush faceColor="${fill}" hatchColor="#999999" alpha="0"/></hc:fillBrush>`
         : '';
@@ -310,23 +322,256 @@ const buildBorderFillXml = (id, { line = 'NONE', width = '0.1 mm', fill = null }
         `<hh:borderFill id="${id}" threeD="0" shadow="0" centerLine="NONE" breakCellSeparateLine="0">` +
         `<hh:slash type="NONE" Crooked="0" isCounter="0"/>` +
         `<hh:backSlash type="NONE" Crooked="0" isCounter="0"/>` +
-        side +
+        sideXml +
         fillXml +
         '</hh:borderFill>'
     );
 };
 
+// 원본 한글 파일(실적보고서·계획서 / 명단)의 hh:borderFill 두께를 그대로 옮긴다.
+//   · 바깥 외곽선 0.6 mm 검정, 안쪽 선 0.12 mm, 머리글 칸은 회색 채움(#E0E0E0 / #F2F2F2)
+//   · 실적표 머리글 위 0.6 mm, 명단표 머리글 아래·구획선 0.5 mm
+//   · 2027 계획서 표는 좌우 0.12 mm 검정 · 안쪽 0.12 mm 회색(#787878) · 위 0.7 mm 회색 · 아래 0.7 mm #5D5D5D
+const BF_IDS = {
+    NONE: 1,
+    NO_FILL: 2,
+    INNER: 3, // 0.12 mm 검정 사방 (표 안쪽 기본)
+    HEADER_GRAY: 4, // 0.12 mm + #E0E0E0 (기존 호환)
+    BORDERLESS: 5, // 무테두리 (1부 머리 정보표)
+
+    // 1부 실적보고서 표 — 원본 bf17~24
+    ACT_HEAD_L: 6,
+    ACT_HEAD_M: 7,
+    ACT_HEAD_R: 8,
+    ACT_LEFT: 9,
+    ACT_RIGHT: 10,
+    ACT_LEFT_BOTTOM: 11,
+    ACT_BOTTOM: 12,
+    ACT_RIGHT_BOTTOM: 13,
+
+    // 2부 계획서 표 — 원본 bf8~16
+    PLAN_INFO_L: 14,
+    PLAN_INFO_M: 15,
+    PLAN_INFO_R: 16,
+    PLAN_LEFT: 17,
+    PLAN_INNER: 18,
+    PLAN_RIGHT: 19,
+    PLAN_SUBMIT: 20,
+
+    // 명단표 — 원본 bf6~17
+    ROS_HEAD_L: 21,
+    ROS_HEAD_M: 22,
+    ROS_HEAD_R: 23,
+    ROS_TOP05_L: 24,
+    ROS_TOP05_M: 25,
+    ROS_TOP05_R: 26,
+    ROS_BOT05_L: 27,
+    ROS_BOT05_M: 28,
+    ROS_BOT05_R: 29,
+    ROS_LEFT: 30,
+    ROS_RIGHT: 31,
+    ROS_LEFT_BOTTOM: 32,
+    ROS_BOTTOM: 33,
+    ROS_RIGHT_BOTTOM: 34,
+
+    // 변경·신규 2열표 — 바깥 0.6 mm, 라벨 칸 #E0E0E0, 안쪽 0.12 mm
+    CHG_LABEL_TOP: 35,
+    CHG_LABEL_BOTTOM: 36,
+    CHG_LABEL_BOTH: 37,
+    CHG_LABEL_MID: 38,
+    CHG_VALUE_TOP: 39,
+    CHG_VALUE_BOTTOM: 40,
+    CHG_VALUE_BOTH: 41,
+    CHG_VALUE_MID: 42,
+};
+
 const buildBorderFillsXml = () => {
-    const fills = [
-        // id 1: 페이지 테두리(없음)
-        buildBorderFillXml(1, { line: 'NONE', width: '0.1 mm' }),
-        // id 2: 글자/문단 테두리(없음) + 배경 없음
-        buildBorderFillXml(2, { line: 'NONE', width: '0.1 mm', fill: 'none' }),
-        // id 3: 표 본문 셀 테두리(실선)
-        buildBorderFillXml(3, { line: 'SOLID', width: '0.12 mm' }),
-        // id 4: 표 머리글 셀 테두리(실선) + 회색 배경
-        buildBorderFillXml(4, { line: 'SOLID', width: '0.12 mm', fill: '#E0E0E0' }),
+    const black = (w) => bfSolid(w);
+    const gray = (w) => bfSolid(w, BF_GRAY);
+    const none = bfNone();
+    const defs = [
+        // 1: 페이지 테두리(없음)
+        { id: BF_IDS.NONE, sides: { left: none, right: none, top: none, bottom: none } },
+        // 2: 글자/문단 테두리(없음) + 배경 none
+        { id: BF_IDS.NO_FILL, sides: { left: none, right: none, top: none, bottom: none }, fill: 'none' },
+        // 3: 표 내부 얇은 선(0.12 mm 검정)
+        { id: BF_IDS.INNER, sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') } },
+        // 4: 표 머리글(0.12 mm + #E0E0E0)
+        {
+            id: BF_IDS.HEADER_GRAY,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        // 5: 무테두리 (1부 머리 정보표)
+        { id: BF_IDS.BORDERLESS, sides: { left: none, right: none, top: none, bottom: none } },
+
+        // 6~13: 실적표 — 원본 bf17(머리 왼쪽) 18 19 / 20(왼쪽) 21(오른쪽) / 22·23·24(마지막 줄)
+        {
+            id: BF_IDS.ACT_HEAD_L,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.ACT_HEAD_M,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.ACT_HEAD_R,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.6 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.ACT_LEFT,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ACT_RIGHT,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ACT_LEFT_BOTTOM,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.ACT_BOTTOM,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.ACT_RIGHT_BOTTOM,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+
+        // 14~20: 계획서 표 — 원본 bf8~16 (안쪽 0.12 mm 회색, 좌우 0.12 mm 검정, 위 0.7 mm 회색, 아래 0.7 mm #5D5D5D)
+        {
+            id: BF_IDS.PLAN_INFO_L,
+            sides: { left: black('0.12 mm'), right: gray('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_INFO_M,
+            sides: { left: gray('0.12 mm'), right: gray('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_INFO_R,
+            sides: { left: gray('0.12 mm'), right: black('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_LEFT,
+            sides: { left: black('0.12 mm'), right: gray('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_INNER,
+            sides: { left: gray('0.12 mm'), right: gray('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_RIGHT,
+            sides: { left: gray('0.12 mm'), right: black('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
+        },
+        {
+            id: BF_IDS.PLAN_SUBMIT,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: gray('0.12 mm'), bottom: bfSolid('0.7 mm', '#5D5D5D') },
+        },
+
+        // 21~34: 명단표 — 원본 bf6~17
+        {
+            id: BF_IDS.ROS_HEAD_L,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.5 mm') },
+            fill: '#F2F2F2',
+        },
+        {
+            id: BF_IDS.ROS_HEAD_M,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.5 mm') },
+            fill: '#F2F2F2',
+        },
+        {
+            id: BF_IDS.ROS_HEAD_R,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.6 mm'), bottom: black('0.5 mm') },
+            fill: '#F2F2F2',
+        },
+        {
+            id: BF_IDS.ROS_TOP05_L,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.5 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ROS_TOP05_M,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.5 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ROS_TOP05_R,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.5 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ROS_BOT05_L,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.5 mm') },
+        },
+        {
+            id: BF_IDS.ROS_BOT05_M,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.5 mm') },
+        },
+        {
+            id: BF_IDS.ROS_BOT05_R,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.5 mm') },
+        },
+        {
+            id: BF_IDS.ROS_LEFT,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ROS_RIGHT,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.ROS_LEFT_BOTTOM,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.ROS_BOTTOM,
+            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.ROS_RIGHT_BOTTOM,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+
+        // 35~41: 변경·신규 2열표
+        {
+            id: BF_IDS.CHG_LABEL_TOP,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.CHG_LABEL_BOTTOM,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.CHG_LABEL_BOTH,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.6 mm'), bottom: black('0.6 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.CHG_LABEL_MID,
+            sides: { left: black('0.6 mm'), right: black('0.12 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+            fill: '#E0E0E0',
+        },
+        {
+            id: BF_IDS.CHG_VALUE_TOP,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.6 mm'), bottom: black('0.12 mm') },
+        },
+        {
+            id: BF_IDS.CHG_VALUE_BOTTOM,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.CHG_VALUE_BOTH,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.6 mm'), bottom: black('0.6 mm') },
+        },
+        {
+            id: BF_IDS.CHG_VALUE_MID,
+            sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.12 mm') },
+        },
     ];
+    const fills = defs.map((def) => buildBorderFillXml(def.id, def));
     return `<hh:borderFills itemCnt="${fills.length}">${fills.join('')}</hh:borderFills>`;
 };
 
@@ -491,19 +736,19 @@ const buildCellTextXml = (text) => {
     return `<hp:t>${inner}</hp:t>`;
 };
 
-const buildCellXml = ({ pId, text, colAddr, rowAddr, colSpan = 1, rowSpan = 1, width, height, isHeader = false, bold = false, alignCenter = true, fontScale = 1 }) => {
-    const borderFillIDRef = isHeader ? 4 : 3;
+const buildCellXml = ({ pId, text, colAddr, rowAddr, colSpan = 1, rowSpan = 1, width, height, isHeader = false, bold = false, alignCenter = true, fontScale = 1, borderFillIDRef = null, vertAlign = 'CENTER', cellMarginX = CELL_MARGIN_X, cellMarginY = CELL_MARGIN_Y }) => {
+    const borderFill = borderFillIDRef ?? (isHeader ? BF_IDS.HEADER_GRAY : BF_IDS.INNER);
     const paraPrIDRef = alignCenter ? 1 : 0;
     const small = fontScale < 1;
     const charPrIDRef = small ? (bold || isHeader ? 8 : 7) : bold || isHeader ? 1 : 0;
     const vertsize = small ? Math.round(1000 * fontScale) : 1000;
     const lineHeight = small ? Math.round(1600 * fontScale) : null;
     const textXml = buildCellTextXml(text);
-    const innerWidth = Math.max(0, width - CELL_MARGIN_X * 2);
+    const innerWidth = Math.max(0, width - cellMarginX * 2);
     const lineStarts = getLineStarts(text, width, fontScale);
 
-    return `<hp:tc name="" header="${isHeader ? 1 : 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
-  <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
+    return `<hp:tc name="" header="${isHeader ? 1 : 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFill}">
+  <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="${vertAlign}" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
     <hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
       <hp:run charPrIDRef="${charPrIDRef}">${textXml}</hp:run>
       ${buildLinesegXml({ horzsize: innerWidth, lineStarts, vertsize, baseline: Math.round(vertsize * 0.85), lineHeight, spacing: lineHeight != null ? lineHeight - vertsize : null })}
@@ -512,7 +757,48 @@ const buildCellXml = ({ pId, text, colAddr, rowAddr, colSpan = 1, rowSpan = 1, w
   <hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>
   <hp:cellSpan colSpan="${colSpan}" rowSpan="${rowSpan}"/>
   <hp:cellSz width="${width}" height="${height}"/>
-  <hp:cellMargin left="${CELL_MARGIN_X}" right="${CELL_MARGIN_X}" top="${CELL_MARGIN_Y}" bottom="${CELL_MARGIN_Y}"/>
+  <hp:cellMargin left="${cellMarginX}" right="${cellMarginX}" top="${cellMarginY}" bottom="${cellMarginY}"/>
+</hp:tc>`;
+};
+
+// 한 셀 안에 문단 여러 개(정렬·굵기를 문단마다 다르게) — 2부 계획서 표 하단 제출 문구 행
+const buildCellParagraphXml = ({ pId, text, paraPrIDRef = 0, charPrIDRef = 7, vertsize = 900, lineHeight = null, width, fontScale = 1, marginX = CELL_MARGIN_X }) => {
+    const innerWidth = Math.max(0, width - marginX * 2);
+    const lineStarts = getLineStarts(text, width, fontScale);
+    const spacing = lineHeight != null ? lineHeight - vertsize : null;
+    return (
+        `<hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        `<hp:run charPrIDRef="${charPrIDRef}">${buildCellTextXml(text)}</hp:run>` +
+        buildLinesegXml({ horzsize: innerWidth, lineStarts, vertsize, baseline: Math.round(vertsize * 0.85), lineHeight, spacing }) +
+        '</hp:p>'
+    );
+};
+
+const buildRichCellXml = ({
+    pIds,
+    paragraphs,
+    colAddr,
+    rowAddr,
+    colSpan = 1,
+    rowSpan = 1,
+    width,
+    height,
+    borderFillIDRef = BF_IDS.INNER,
+    vertAlign = 'CENTER',
+    cellMarginX = CELL_MARGIN_X,
+    cellMarginY = CELL_MARGIN_Y,
+}) => {
+    const parasXml = paragraphs
+        .map((para, i) => buildCellParagraphXml({ pId: pIds[i], width, marginX: cellMarginX, ...para }))
+        .join('\n    ');
+    return `<hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
+  <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="${vertAlign}" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
+    ${parasXml}
+  </hp:subList>
+  <hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>
+  <hp:cellSpan colSpan="${colSpan}" rowSpan="${rowSpan}"/>
+  <hp:cellSz width="${width}" height="${height}"/>
+  <hp:cellMargin left="${cellMarginX}" right="${cellMarginX}" top="${cellMarginY}" bottom="${cellMarginY}"/>
 </hp:tc>`;
 };
 
@@ -1028,11 +1314,6 @@ const heritageShortName = (title) => String(title || '').replace(/\s+/g, '') || 
 
 const formatSpacedName = (name) => String(name || '').trim().split('').join(' ');
 
-// 1부 머리 「보유자명/전승교육사명 :  한 자 이 보유자        김 재 락 전승교육사」
-const buildInstructorsLine = () =>
-    '보유자명/전승교육사명 :  ' +
-    INSTRUCTORS.map((instructor) => `${formatSpacedName(instructor.name)} ${instructor.role}`).join('        ');
-
 // ---------------------------------------------------------------------------
 // 문단 도우미
 // ---------------------------------------------------------------------------
@@ -1097,8 +1378,8 @@ const groupConsecutiveMonths = (months) => {
     return groups;
 };
 
-// 2부 · {year+1}년 전수교육 계획서 표 (1월~12월)
-const buildPlanTableXml = (ids, { heritageTitle, months }) => {
+// 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
+const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate }) => {
     const [w0, w1, w2, w3, w4] = PLAN_COL_WIDTHS;
     const cell = (opts) => buildCellXml({ fontScale: TABLE_FONT_SCALE, ...opts });
     const signatureText = `${formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '')} (서명)`;
@@ -1106,17 +1387,39 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
     const infoWidths = [PLAN_INFO_COL2_WIDTH, w2, w3, w4];
     const infoHeight = calcRowHeight(infoTexts, infoWidths, TABLE_ROW_OPTIONS);
 
+    // ── 월별 행 높이 ────────────────────────────────────────────────────────
+    // 병합 구간(예: 1~3월, 4~8월, 11~12월)은 오른쪽 세부계획 칸 내용에 필요한 총 높이를
+    // 구간의 월 수(rowSpan)로 똑같이 나눠 모든 월 행에 같은 높이를 준다.
+    // (첫 월 행만 길어지고 나머지 월 행이 좁아지던 문제 수정)
     const baseMonthH = calcRowHeight(['12월'], [w1], TABLE_ROW_OPTIONS);
     const groups = groupConsecutiveMonths(months);
     const rowHeights = new Array(12).fill(baseMonthH);
     groups.forEach((group) => {
         const textH = calcRowHeight([group.text], [PLAN_TEXT_WIDTH], TABLE_ROW_OPTIONS);
         const totalH = Math.max(textH, group.count * baseMonthH);
-        rowHeights[group.start] = totalH - (group.count - 1) * baseMonthH;
+        const perRow = Math.ceil(totalH / group.count);
+        for (let k = 0; k < group.count; k += 1) rowHeights[group.start + k] = perRow;
     });
     const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
-    const tableHeight = infoHeight + monthsTotalH;
-    const totalRows = 1 + 12;
+
+    // ── 맨 마지막 병합 셀: 제출 문구(조례 문구 → 빈 줄 → 날짜(우측) → 대전광역시장 귀하) ──
+    // 표 바깥 문단에서 표 안의 마지막 행(전체 열 병합)으로 옮겼다.
+    const submitText = `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이\n${planYear}년도 전수교육 계획서를 제출합니다.`;
+    const submitParas = [
+        { text: submitText, paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
+        { text: '', paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
+        { text: formatKoreanDate(reportDate), paraPrIDRef: PARA_RIGHT, charPrIDRef: 7 },
+        { text: '', paraPrIDRef: PARA_LEFT, charPrIDRef: 7 },
+        { text: '대전광역시장 귀하', paraPrIDRef: PARA_LEFT, charPrIDRef: 8 },
+    ].map((para) => ({ ...para, vertsize: 900, lineHeight: TABLE_LINE_HEIGHT, fontScale: TABLE_FONT_SCALE }));
+    const submitLines = submitParas.reduce(
+        (sum, para) => sum + countWrappedLines(para.text, PLAN_TABLE_WIDTH, TABLE_FONT_SCALE),
+        0
+    );
+    const submitHeight = submitLines * TABLE_LINE_HEIGHT + CELL_MARGIN_Y * 2 + ROW_PADDING_Y;
+
+    const tableHeight = infoHeight + monthsTotalH + submitHeight;
+    const totalRows = 1 + 12 + 1;
 
     const rowsXml = [];
     rowsXml.push(
@@ -1130,6 +1433,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                 width: infoWidths[0],
                 height: infoHeight,
                 bold: true,
+                borderFillIDRef: BF_IDS.PLAN_INFO_L,
             }),
             cell({
                 pId: ids.nextPid(),
@@ -1139,6 +1443,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                 width: infoWidths[1],
                 height: infoHeight,
                 bold: true,
+                borderFillIDRef: BF_IDS.PLAN_INFO_M,
             }),
             cell({
                 pId: ids.nextPid(),
@@ -1148,6 +1453,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                 width: infoWidths[2],
                 height: infoHeight,
                 bold: true,
+                borderFillIDRef: BF_IDS.PLAN_INFO_M,
             }),
             cell({
                 pId: ids.nextPid(),
@@ -1157,6 +1463,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                 width: infoWidths[3],
                 height: infoHeight,
                 alignCenter: true,
+                borderFillIDRef: BF_IDS.PLAN_INFO_R,
             }),
         ].join('')}</hp:tr>`
     );
@@ -1176,6 +1483,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                     width: w0,
                     height: monthsTotalH,
                     bold: true,
+                    borderFillIDRef: BF_IDS.PLAN_LEFT,
                 })
             );
         }
@@ -1188,6 +1496,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                 width: w1,
                 height: rowHeights[i],
                 bold: true,
+                borderFillIDRef: BF_IDS.PLAN_INNER,
             })
         );
         const group = groupAtStart.get(i);
@@ -1204,11 +1513,27 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
                     width: PLAN_TEXT_WIDTH,
                     height: groupHeight,
                     alignCenter: false,
+                    borderFillIDRef: BF_IDS.PLAN_RIGHT,
                 })
             );
         }
         rowsXml.push(`<hp:tr>${cells.join('')}</hp:tr>`);
     }
+
+    // 마지막 행 — 전체 5열 병합 셀 (좌·우·하단 테두리 포함)
+    rowsXml.push(
+        `<hp:tr>${buildRichCellXml({
+            pIds: submitParas.map(() => ids.nextPid()),
+            paragraphs: submitParas,
+            colAddr: 0,
+            rowAddr: 13,
+            colSpan: 5,
+            rowSpan: 1,
+            width: PLAN_TABLE_WIDTH,
+            height: submitHeight,
+            borderFillIDRef: BF_IDS.PLAN_SUBMIT,
+        })}</hp:tr>`
+    );
 
     return {
         rowCount: totalRows,
@@ -1220,6 +1545,58 @@ const buildPlanTableXml = (ids, { heritageTitle, months }) => {
             '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
             '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
             `${rowsXml.join('\n        ')}` +
+            '</hp:tbl>',
+    };
+};
+
+// 1부 머리 정보표 — 테두리 없는 3열 2행 표.
+//   왼쪽 칸 : 「무형유산 명칭 : 가 곡」 (2행 병합)
+//   가운데  : 「보유자명/전승교육사명 :」 (2행 병합)
+//   오른쪽  : 1행 「한 자 이 보유자」 · 2행 「김 재 락 전승교육사」
+// → 두 이름이 같은 열 왼쪽 끝에서 시작해 한컴 한글·뷰어 어디서나 세로줄이 픽셀 단위로 맞는다.
+const buildInfoHeaderTableXml = (ids, { heritageTitle }) => {
+    const infoText = `무형유산 명칭 : ${heritageTitle}`;
+    const ownerLabel = '보유자명/전승교육사명 :';
+    const names = INSTRUCTORS.map((instructor) => `${formatSpacedName(instructor.name)} ${instructor.role}`);
+    if (names.length < 2) names.push('');
+
+    const rowH = 1600; // 10pt 한 줄 (글자 1000 + 줄간격 600)
+    const w0 = textWidthOf(infoText) + 1200;
+    let w1 = textWidthOf(ownerLabel) + 900;
+    const nameMax = Math.max(textWidthOf(names[0]), textWidthOf(names[1]));
+    let w2 = TOTAL_WIDTH - w0 - w1;
+    if (w2 < nameMax + 600) {
+        w2 = nameMax + 600;
+        w1 = TOTAL_WIDTH - w0 - w2;
+    }
+    const cellText = (text, extra) =>
+        buildRichCellXml({
+            pIds: [ids.nextPid()],
+            paragraphs: [{ text, paraPrIDRef: PARA_LEFT, charPrIDRef: 1, vertsize: 1000, lineHeight: null, fontScale: 1 }],
+            borderFillIDRef: BF_IDS.BORDERLESS,
+            vertAlign: 'TOP',
+            cellMarginX: 0,
+            cellMarginY: 0,
+            ...extra,
+        });
+
+    const row0 = `<hp:tr>${[
+        cellText(infoText, { colAddr: 0, rowAddr: 0, rowSpan: 2, width: w0, height: rowH * 2 }),
+        cellText(ownerLabel, { colAddr: 1, rowAddr: 0, rowSpan: 2, width: w1, height: rowH * 2 }),
+        cellText(names[0], { colAddr: 2, rowAddr: 0, width: w2, height: rowH }),
+    ].join('')}</hp:tr>`;
+    const row1 = `<hp:tr>${cellText(names[1], { colAddr: 2, rowAddr: 1, width: w2, height: rowH })}</hp:tr>`;
+
+    return {
+        height: rowH * 2,
+        xml:
+            `<hp:tbl id="3" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="2" colCnt="3" cellSpacing="0" borderFillIDRef="${BF_IDS.BORDERLESS}" noAdjust="0">` +
+            `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${rowH * 2}" heightRelTo="ABSOLUTE" protect="0"/>` +
+            '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+            '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
+            '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
+            row0 +
+            row1 +
             '</hp:tbl>',
     };
 };
@@ -1259,8 +1636,6 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
 
     const ids = makeIdAlloc();
     const pTitle = ids.nextPid();
-    const pSubName = ids.nextPid();
-    const pSubOwner = ids.nextPid();
     const pTable = ids.nextPid();
     const footerPid = ids.nextPid();
 
@@ -1268,7 +1643,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const previewLines = [];
     const rowHeights = [];
 
-    // Header Row (rowAddr = 0)
+    // Header Row (rowAddr = 0) — 원본처럼 바깥 위·좌·우 0.6 mm, 머리글 회색(#E0E0E0)
     const headers = ['월', '날짜', '시간', '장소 / 행사명', '참석자', '구분'];
     const headerHeight = calcRowHeight(headers, COL_WIDTHS);
     previewLines.push(headers.join('\t'));
@@ -1283,14 +1658,22 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                 height: headerHeight,
                 isHeader: true,
                 bold: true,
+                borderFillIDRef:
+                    colIdx === 0
+                        ? BF_IDS.ACT_HEAD_L
+                        : colIdx === headers.length - 1
+                          ? BF_IDS.ACT_HEAD_R
+                          : BF_IDS.ACT_HEAD_M,
             })
         )
         .join('')}</hp:tr>`);
     rowHeights.push(headerHeight);
 
-    // Body Rows
+    // Body Rows — 표 바깥 좌·우·아래 0.6 mm, 안쪽 0.12 mm
+    const monthKeys = Object.keys(groupedByMonth);
     let rowAddr = 1;
-    Object.keys(groupedByMonth).forEach((month) => {
+    monthKeys.forEach((month, monthIdx) => {
+        const isLastMonth = monthIdx === monthKeys.length - 1;
         const monthLectures = groupedByMonth[month];
         const plans = monthLectures.map((lecture) => {
             const dateStr = format(parseISO(lecture.date), 'MM-dd');
@@ -1317,6 +1700,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
 
         plans.forEach((planItem, idx) => {
             const isFirst = idx === 0;
+            const isLastRow = isLastMonth && idx === plans.length - 1;
             const cells = [];
             const rowTexts = [];
 
@@ -1331,11 +1715,13 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                         width: COL_WIDTHS[0],
                         height: monthHeight,
                         bold: true,
+                        borderFillIDRef: isLastMonth ? BF_IDS.ACT_LEFT_BOTTOM : BF_IDS.ACT_LEFT,
                     })
                 );
                 rowTexts.push(month);
             }
 
+            const innerBorder = isLastRow ? BF_IDS.ACT_BOTTOM : BF_IDS.INNER;
             cells.push(
                 buildCellXml({
                     pId: ids.nextPid(),
@@ -1344,6 +1730,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                     rowAddr,
                     width: COL_WIDTHS[1],
                     height: planItem.height,
+                    borderFillIDRef: innerBorder,
                 })
             );
             cells.push(
@@ -1354,6 +1741,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                     rowAddr,
                     width: COL_WIDTHS[2],
                     height: planItem.height,
+                    borderFillIDRef: innerBorder,
                 })
             );
             cells.push(
@@ -1364,6 +1752,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                     rowAddr,
                     width: COL_WIDTHS[3],
                     height: planItem.height,
+                    borderFillIDRef: innerBorder,
                 })
             );
             cells.push(
@@ -1375,6 +1764,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                     width: COL_WIDTHS[4],
                     height: planItem.height,
                     alignCenter: false,
+                    borderFillIDRef: innerBorder,
                 })
             );
             cells.push(
@@ -1385,6 +1775,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
                     rowAddr,
                     width: COL_WIDTHS[5],
                     height: planItem.height,
+                    borderFillIDRef: isLastRow ? BF_IDS.ACT_RIGHT_BOTTOM : BF_IDS.ACT_RIGHT,
                 })
             );
 
@@ -1407,7 +1798,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
 
     // -----------------------------------------------------------------------
-    // 1부 문단: 제목 → 명칭/보유자 줄 → 실적 표 → 조례 제출 문구 → 날짜 → 귀하
+    // 1부 문단: 제목 → 빈 줄 → 명칭·보유자 정보표(무테두리) → 실적 표 → 빈 줄 → 조례 제출 문구 → 빈 줄 → 날짜 → 빈 줄 → 귀하
     // -----------------------------------------------------------------------
     let part1Xml = '';
     part1Xml += buildParagraphXml(pTitle, {
@@ -1418,8 +1809,23 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         spacing: 960,
         extraRunXml: buildSectionPrRunXml() + buildPageNumberFooterXml(footerPid),
     });
-    part1Xml += buildParagraphXml(pSubName, { charPr: 1, text: `무형유산 명칭 : ${heritageTitle}` });
-    part1Xml += buildParagraphXml(pSubOwner, { charPr: 1, text: buildInstructorsLine() });
+    // 제목 다음 빈 줄(엔터) 1개 — 원본처럼 제목과 같은 16pt 줄
+    part1Xml += buildParagraphXml(ids.nextPid(), {
+        paraPr: PARA_CENTER,
+        charPr: 2,
+        text: '',
+        vertsize: 1600,
+        spacing: 960,
+    });
+    const infoHeader = buildInfoHeaderTableXml(ids, { heritageTitle });
+    part1Xml +=
+        `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        '<hp:run charPrIDRef="0">' +
+        infoHeader.xml +
+        '<hp:t> </hp:t>' +
+        '</hp:run>' +
+        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        '</hp:p>';
     part1Xml +=
         `<hp:p id="${pTable}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         '<hp:run charPrIDRef="0">' +
@@ -1441,6 +1847,8 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         charPr: 0,
         text: `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이 ${year}년도 전수교육 실적 보고서를 제출합니다.`,
     });
+    // 조례 문구 다음 빈 줄(엔터) 1개 → 날짜 → 빈 줄(엔터) 1개 → 대전광역시장 귀하
+    part1Xml += buildParagraphXml(ids.nextPid(), { text: '' });
     part1Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_RIGHT, charPr: 0, text: formatKoreanDate(reportDate) });
     part1Xml += buildParagraphXml(ids.nextPid(), { text: '' });
     part1Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_LEFT, charPr: 1, text: '대전광역시장 귀하' });
@@ -1449,7 +1857,12 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     // 2부 · {year+1}년 전수교육 계획서 (새 쪽에서 시작)
     // -----------------------------------------------------------------------
     const planTitle = `대전광역시 무형유산 ${nextYear}년 전수교육 계획서`;
-    const planTable = buildPlanTableXml(ids, { heritageTitle, months: plan.months });
+    const planTable = buildPlanTableXml(ids, {
+        heritageTitle,
+        months: plan.months,
+        planYear: nextYear,
+        reportDate,
+    });
 
     let part2Xml = '';
     part2Xml += buildParagraphXml(ids.nextPid(), {
@@ -1468,13 +1881,6 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         '</hp:run>' +
         buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
         '</hp:p>';
-    part2Xml += buildParagraphXml(ids.nextPid(), {
-        paraPr: PARA_CENTER,
-        charPr: 0,
-        text: `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이 ${nextYear}년도 전수교육 계획서를 제출합니다.`,
-    });
-    part2Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_RIGHT, charPr: 0, text: formatKoreanDate(reportDate) });
-    part2Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_LEFT, charPr: 1, text: '대전광역시장 귀하' });
 
     const sectionXml =
         '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
@@ -1639,8 +2045,25 @@ const formatRosterRole = (role) => {
     return text;
 };
 
-const buildRosterRowXml = (ids, rowAddr, row, height) =>
-    `<hp:tr>${row
+// 명단표 본문 행 테두리 — 원본 bf9~17 흐름을 그대로 따른다.
+//   1행: 위 0.5 mm · 2행: 아래 0.5 mm · 3행: 위 0.5 mm · 나머지: 0.12 mm
+//   마지막 행: 아래 0.6 mm (바깥 외곽선)
+const rosterRowBorderFills = (rowAddr, lastRowAddr) => {
+    if (rowAddr === lastRowAddr) {
+        return { left: BF_IDS.ROS_LEFT_BOTTOM, mid: BF_IDS.ROS_BOTTOM, right: BF_IDS.ROS_RIGHT_BOTTOM };
+    }
+    if (rowAddr === 1 || rowAddr === 3) {
+        return { left: BF_IDS.ROS_TOP05_L, mid: BF_IDS.ROS_TOP05_M, right: BF_IDS.ROS_TOP05_R };
+    }
+    if (rowAddr === 2) {
+        return { left: BF_IDS.ROS_BOT05_L, mid: BF_IDS.ROS_BOT05_M, right: BF_IDS.ROS_BOT05_R };
+    }
+    return { left: BF_IDS.ROS_LEFT, mid: BF_IDS.INNER, right: BF_IDS.ROS_RIGHT };
+};
+
+const buildRosterRowXml = (ids, rowAddr, row, height, lastRowAddr) => {
+    const borders = rosterRowBorderFills(rowAddr, lastRowAddr);
+    return `<hp:tr>${row
         .map((text, colIdx) =>
             buildCellXml({
                 fontScale: TABLE_FONT_SCALE,
@@ -1653,9 +2076,12 @@ const buildRosterRowXml = (ids, rowAddr, row, height) =>
                 isHeader: false,
                 bold: false,
                 alignCenter: colIdx !== 3,
+                borderFillIDRef:
+                    colIdx === 0 ? borders.left : colIdx === row.length - 1 ? borders.right : borders.mid,
             })
         )
         .join('')}</hp:tr>`;
+};
 
 // 변경·신규 항목 → 소제목 + 2열 표 행 (값이 있는 항목만)
 //  상단 제목이 이미 '전수장학생 변경 및 신규'라 소제목은 '1. 신규'·'2. 변경'·'3. 해지'로 짧게 쓴다.
@@ -1685,30 +2111,51 @@ const buildChangeTableXml = (ids, tableId, rows) => {
     const tableHeight = heights.reduce((sum, h) => sum + h, 0);
     const rowsXml = rows
         .map(
-            (row, rowAddr) =>
-                '<hp:tr>' +
-                buildCellXml({
-                    fontScale: TABLE_FONT_SCALE,
-                    pId: ids.nextPid(),
-                    text: row[0],
-                    colAddr: 0,
-                    rowAddr,
-                    width: labelW,
-                    height: heights[rowAddr],
-                    isHeader: true,
-                    bold: true,
-                }) +
-                buildCellXml({
-                    fontScale: TABLE_FONT_SCALE,
-                    pId: ids.nextPid(),
-                    text: row[1],
-                    colAddr: 1,
-                    rowAddr,
-                    width: valueW,
-                    height: heights[rowAddr],
-                    alignCenter: false,
-                }) +
-                '</hp:tr>'
+            (row, rowAddr) => {
+                const isTop = rowAddr === 0;
+                const isBottom = rowAddr === rows.length - 1;
+                const labelBorder = isTop && isBottom
+                    ? BF_IDS.CHG_LABEL_BOTH
+                    : isTop
+                      ? BF_IDS.CHG_LABEL_TOP
+                      : isBottom
+                        ? BF_IDS.CHG_LABEL_BOTTOM
+                        : BF_IDS.CHG_LABEL_MID;
+                const valueBorder = isTop && isBottom
+                    ? BF_IDS.CHG_VALUE_BOTH
+                    : isTop
+                      ? BF_IDS.CHG_VALUE_TOP
+                      : isBottom
+                        ? BF_IDS.CHG_VALUE_BOTTOM
+                        : BF_IDS.CHG_VALUE_MID;
+                return (
+                    '<hp:tr>' +
+                    buildCellXml({
+                        fontScale: TABLE_FONT_SCALE,
+                        pId: ids.nextPid(),
+                        text: row[0],
+                        colAddr: 0,
+                        rowAddr,
+                        width: labelW,
+                        height: heights[rowAddr],
+                        isHeader: true,
+                        bold: true,
+                        borderFillIDRef: labelBorder,
+                    }) +
+                    buildCellXml({
+                        fontScale: TABLE_FONT_SCALE,
+                        pId: ids.nextPid(),
+                        text: row[1],
+                        colAddr: 1,
+                        rowAddr,
+                        width: valueW,
+                        height: heights[rowAddr],
+                        alignCenter: false,
+                        borderFillIDRef: valueBorder,
+                    }) +
+                    '</hp:tr>'
+                );
+            }
         )
         .join('\n        ');
     return (
@@ -1763,11 +2210,18 @@ export const generateRosterHwpxDocument = (rosterInput) => {
                 isHeader: true,
                 bold: true,
                 fontScale: TABLE_FONT_SCALE,
+                borderFillIDRef:
+                    colIdx === 0
+                        ? BF_IDS.ROS_HEAD_L
+                        : colIdx === ROSTER_HEADERS.length - 1
+                          ? BF_IDS.ROS_HEAD_R
+                          : BF_IDS.ROS_HEAD_M,
             })
         ).join('')}</hp:tr>`
     );
+    const lastRowAddr = memberRows.length;
     memberRows.forEach((row, idx) => {
-        rowsXml.push(buildRosterRowXml(ids, idx + 1, row, dataHeights[idx]));
+        rowsXml.push(buildRosterRowXml(ids, idx + 1, row, dataHeights[idx], lastRowAddr));
     });
 
     let bodyXml = '';
