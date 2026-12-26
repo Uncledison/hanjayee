@@ -3,13 +3,12 @@ import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import { compressImage } from '../utils/imageCompress';
 import {
-    FIXED_ATTENDEES,
     INSTRUCTORS,
     DEFAULT_INSTRUCTOR_NAMES,
     isInstructor,
     getInstructorRole,
-    SCHOLARSHIP_STUDENTS,
-    REGULAR_MEMBERS,
+    getFixedAttendees,
+    normalizeRoleLists,
 } from '../utils/studentRoles';
 
 const DEFAULT_LOCATION = '가곡전수소';
@@ -82,7 +81,11 @@ const buildInitialForm = (existingLecture, selectedDate) => {
     };
 };
 
-const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
+const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists }) => {
+    // 설정에서 바꾼 회원 역할 구분(전수장학생·이수자·전수자) — 이 기기 저장 값, 없으면 기본값
+    const memberLists = normalizeRoleLists(roleLists);
+    const fixedAttendees = getFixedAttendees(memberLists);
+
     const {
         addLecture,
         updateLecture,
@@ -240,8 +243,8 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
 
     // 입력한 이름들을 참석자 목록에 반영: 고정 참석자는 그리드 체크, 나머지는 추가 참석자 목록에 더한다.
     const mergeAddedNames = (base, names) => {
-        const fixedNames = names.filter((n) => FIXED_ATTENDEES.includes(n));
-        const customNames = names.filter((n) => !FIXED_ATTENDEES.includes(n));
+        const fixedNames = names.filter((n) => fixedAttendees.includes(n));
+        const customNames = names.filter((n) => !fixedAttendees.includes(n));
         return {
             attendees: [...new Set([...base.attendees, ...fixedNames])],
             customAttendees: [...new Set([...parseCustomAttendees(base.customAttendees), ...customNames])].join(', '),
@@ -344,12 +347,12 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         return failed.length;
     };
 
-    // 사진 대상: 학생(전수장학생·일반 회원·게스트)만. 강사(한자이·김재락)는 사람별 촬영 카드를 만들지 않는다.
+    // 사진 대상: 학생(전수장학생·이수자·전수자·게스트)만. 강사(한자이·김재락)는 사람별 촬영 카드를 만들지 않는다.
     const selectedStudents = sortedPeople.filter((name) => !isInstructor(name));
 
     // 숨김 파일 input은 이름 그리드의 학생 참석자 + 추가 참석자 + 단체를 하나씩 덮는다. (강사 제외)
     const photoTargetOptions = [
-        ...Array.from(new Set([...FIXED_ATTENDEES, ...sortedPeople]))
+        ...Array.from(new Set([...fixedAttendees, ...sortedPeople]))
             .filter((name) => !isInstructor(name))
             .map((name) => ({
                 value: name,
@@ -376,7 +379,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         ...legacyInstructorPhotoCards,
     ];
 
-    // 참석자 명단 버튼 하나 — 강사·전수장학생·일반 회원 묶음이 같은 모양을 쓴다.
+    // 참석자 명단 버튼 하나 — 강사·전수장학생·이수자·전수자 묶음이 같은 모양을 쓴다.
     // (강사 버튼에만 이름 옆에 작은 직함 힌트: 보유자 · 전승교육사)
     const renderAttendeeButton = (name, role = '') => {
         const selected = formData.attendees.includes(name);
@@ -595,7 +598,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                     </span>
                                 </div>
                             </div>
-                            {/* 참석자 명단 — 위: 강사 2명(보유자·전승교육사) / 가운데: 전수장학생 5명(ㄱㄴㄷ) / 아래: 일반 회원(ㄱㄴㄷ) */}
+                            {/* 참석자 명단 — 위: 강사 2명(보유자·전승교육사) / 전수장학생 5명(ㄱㄴㄷ) / 이수자(ㄱㄴㄷ) / 전수자 3명(ㄱㄴㄷ) */}
                             <div className="space-y-2">
                                 <div data-attendee-group="instructor">
                                     <div className="flex items-center justify-between mb-1 px-0.5">
@@ -609,19 +612,28 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                 <div data-attendee-group="scholarship" className="pt-2 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-1 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수장학생</span>
-                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{SCHOLARSHIP_STUDENTS.length}명</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.scholarship.length}명</span>
                                     </div>
                                     <div className="grid grid-cols-5 gap-1.5">
-                                        {SCHOLARSHIP_STUDENTS.map(name => renderAttendeeButton(name))}
+                                        {memberLists.scholarship.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
-                                <div data-attendee-group="regular" className="pt-2 border-t border-slate-100">
+                                <div data-attendee-group="graduate" className="pt-2 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-1 px-0.5">
-                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">일반 회원</span>
-                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{REGULAR_MEMBERS.length}명</span>
+                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">이수자</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.graduate.length}명</span>
                                     </div>
                                     <div className="grid grid-cols-4 gap-1.5">
-                                        {REGULAR_MEMBERS.map(name => renderAttendeeButton(name))}
+                                        {memberLists.graduate.map(name => renderAttendeeButton(name))}
+                                    </div>
+                                </div>
+                                <div data-attendee-group="transfer" className="pt-2 border-t border-slate-100">
+                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수자</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.transfer.length}명</span>
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                        {memberLists.transfer.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
                             </div>

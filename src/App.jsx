@@ -7,6 +7,8 @@ import SettingsModal from './components/SettingsModal';
 import { Calendar, List, Settings as SettingsIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { loadReportSettings, saveReportSettings } from './utils/reportSettings';
+import { loadRoster, saveRoster } from './utils/rosterStorage';
+import { loadRoleLists, saveRoleLists } from './utils/studentRoles';
 import { createHeritagePhoto, sortHeritagePhotos } from './utils/heritagePhotos';
 
 function App() {
@@ -17,9 +19,12 @@ function App() {
   const [selectedDate, setSelectedDate] = useState(null);
   const [editingLecture, setEditingLecture] = useState(null);
 
-  // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리)
+  // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리) · 명단(이 기기 전용)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [reportSettings, setReportSettings] = useState(loadReportSettings);
+  const [roster, setRoster] = useState(loadRoster);
+  // 회원 역할 구분(전수장학생·이수자·전수자) — 이 기기에서 바꾼 값 (없으면 기본값)
+  const [roleLists, setRoleLists] = useState(loadRoleLists);
   const [heritagePhotos, setHeritagePhotos] = useState([]);
   const [heritageProcessing, setHeritageProcessing] = useState(0);
   const heritageOrderRef = useRef(0);
@@ -27,6 +32,15 @@ function App() {
   useEffect(() => {
     saveReportSettings(reportSettings);
   }, [reportSettings]);
+
+  // 명단은 브라우저 localStorage 에만 저장한다 (서버 전송 없음)
+  useEffect(() => {
+    saveRoster(roster);
+  }, [roster]);
+
+  useEffect(() => {
+    saveRoleLists(roleLists);
+  }, [roleLists]);
 
   const handleSettingsChange = useCallback((patch) => {
     setReportSettings((prev) => ({ ...prev, ...patch }));
@@ -154,6 +168,8 @@ function App() {
               onEdit={openEditForm}
               reportSettings={reportSettings}
               heritagePhotos={heritagePhotos}
+              roster={roster}
+              roleLists={roleLists}
             />
           )}
         </main>
@@ -163,6 +179,7 @@ function App() {
             key={editingLecture ? `edit-${editingLecture.id}` : `new-${selectedDate}`}
             selectedDate={selectedDate}
             existingLecture={editingLecture}
+            roleLists={roleLists}
             onClose={closeForm}
           />
         )}
@@ -171,6 +188,10 @@ function App() {
           <SettingsModal
             settings={reportSettings}
             onChangeSettings={handleSettingsChange}
+            roster={roster}
+            onChangeRoster={setRoster}
+            roleLists={roleLists}
+            onChangeRoleLists={setRoleLists}
             photos={heritagePhotos}
             processing={heritageProcessing}
             onAddFiles={handleAddHeritagePhotos}

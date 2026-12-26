@@ -1,6 +1,7 @@
 import { format, parseISO } from 'date-fns';
-import { resolvePartTitles } from './reportSettings';
-import { formatStudentCaption } from './studentRoles';
+import { DEFAULT_PLAN_TEXT, resolvePlanSettings } from './reportSettings';
+import { INSTRUCTORS, formatRoleCaption } from './studentRoles';
+import { normalizeRoster } from './rosterStorage';
 
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
@@ -19,7 +20,7 @@ const CELL_MARGIN_Y = 141;
 //   텍스트 위계는 1부 제목·본문과 맞춘다:
 //     제목  '전수장학생 사진'  16pt 굵게 #000000 (1부 제목과 동일 · 2부 맨 처음 1번만)
 //     날짜  '2026. 1. 10.'     12pt 굵게 #111111 (왼쪽 정렬 · 날짜가 바뀔 때마다)
-//     캡션  '송철규 전수장학생'(전수장학생 5명) · '김영미'(일반 회원·게스트) · '단체'  10pt 보통 #222222 (가운데 정렬 · 장소·행사명 없음)
+//     캡션  '송철규 전수장학생' · '김영미 전수자' · '김소연 이수자' · '한자이 보유자' · '단체' (역할 묶음에 없는 손님은 이름만)
 //   한 쪽에는 사진을 딱 2장만 둔다. 3번째·5번째… 사진 차례에 pageBreak="1"을 걸어
 //   (새 날짜 문단이 앞에 있으면 그 날짜 문단에) 강제로 다음 쪽을 시작한다.
 //   빈 줄(실제 빈 <hp:p> 1개, 1200 hu ≈ 4.2mm)은
@@ -123,14 +124,22 @@ const charOffsetWidth = (ch) => {
 };
 
 // 셀 안에서 줄바꿈되었을 때의 줄 시작 위치(UTF-16 인덱스)를 보수적으로 계산한다.
-const getLineStarts = (text, width) => {
-    const innerWidth = Math.max(1, width - CELL_MARGIN_X * 2);
+// '\n' 은 <hp:lineBreak/> 로 들어가므로 글자 폭과 상관없이 무조건 새 줄을 시작한다.
+// fontScale(예: 9pt 표 = 0.9) 이 1보다 작으면 글자 폭이 그만큼 작아진 것으로 보고 더 많은 글자가 들어간다.
+const getLineStarts = (text, width, fontScale = 1) => {
+    const innerWidth = Math.max(1, (width - CELL_MARGIN_X * 2) / (fontScale || 1));
     const s = String(text ?? '');
     if (!s) return [0];
     const starts = [0];
     let lineWidth = 0;
     let offset = 0;
     for (const ch of s) {
+        if (ch === '\n') {
+            starts.push(offset + 1);
+            lineWidth = 0;
+            offset += 1;
+            continue;
+        }
         const w = charOffsetWidth(ch);
         if (lineWidth + w > innerWidth && lineWidth > 0) {
             starts.push(offset);
@@ -142,14 +151,14 @@ const getLineStarts = (text, width) => {
     return starts;
 };
 
-const countWrappedLines = (text, width) => getLineStarts(text, width).length;
+const countWrappedLines = (text, width, fontScale = 1) => getLineStarts(text, width, fontScale).length;
 
-const calcRowHeight = (texts, widths) => {
+const calcRowHeight = (texts, widths, { fontScale = 1, lineHeight = LINE_HEIGHT } = {}) => {
     const maxLines = Math.max(
         1,
-        ...texts.map((text, i) => countWrappedLines(text, widths[i]))
+        ...texts.map((text, i) => countWrappedLines(text, widths[i], fontScale))
     );
-    return Math.max(MIN_ROW_HEIGHT, maxLines * LINE_HEIGHT + CELL_MARGIN_Y * 2 + ROW_PADDING_Y);
+    return Math.max(MIN_ROW_HEIGHT, maxLines * lineHeight + CELL_MARGIN_Y * 2 + ROW_PADDING_Y);
 };
 
 const escapeXml = (str) =>
@@ -346,6 +355,11 @@ const buildCharPropertiesXml = () => {
         buildCharPrXml(3, { height: PHOTO_CAPTION_VERT, bold: false, color: '#222222' }),
         buildCharPrXml(4, { height: PHOTO_TITLE_VERT, bold: true, color: '#000000' }),
         buildCharPrXml(5, { height: PHOTO_DATE_VERT, bold: true, color: '#111111' }),
+        // 6: 명단 '변경 및 신규' 머리글(12pt 굵게 #000000)
+        buildCharPrXml(6, { height: 1200, bold: true, color: '#000000' }),
+        // 7·8: 계획서·명단 표 본문(9pt) — 원본 양식과 같은 글자 크기
+        buildCharPrXml(7, { height: 900, bold: false, color: '#000000' }),
+        buildCharPrXml(8, { height: 900, bold: true, color: '#000000' }),
     ];
     return `<hh:charProperties itemCnt="${props.length}">${props.join('')}</hh:charProperties>`;
 };
@@ -353,10 +367,10 @@ const buildCharPropertiesXml = () => {
 const buildParaPrXml = (
     id,
     horizontal,
-    { lineSpacing = 160, prev = 0, next = 0, keepWithNext = false } = {}
+    { lineSpacing = 160, prev = 0, next = 0, keepWithNext = false, left = 0 } = {}
 ) => {
     const margin =
-        `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="0" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/>` +
+        `<hh:margin><hc:intent value="0" unit="HWPUNIT"/><hc:left value="${left}" unit="HWPUNIT"/><hc:right value="0" unit="HWPUNIT"/>` +
         `<hc:prev value="${prev}" unit="HWPUNIT"/><hc:next value="${next}" unit="HWPUNIT"/></hh:margin>`;
     const spacingLine = `<hh:lineSpacing type="PERCENT" value="${lineSpacing}" unit="HWPUNIT"/>`;
     return (
@@ -380,8 +394,15 @@ const buildParaPrXml = (
     );
 };
 
+// 문단 모양 id
+const PARA_LEFT = 0;
+const PARA_CENTER = 1;
+const PARA_PLAN = 7; // LEFT + 왼쪽 들여쓰기 1700(약 15mm) — 명단 '변경 및 신규' 항목 줄
+const PARA_RIGHT = 8; // RIGHT — 종목명·날짜 줄
+const CHANGE_LINE_INDENT = 1700;
+
 const buildParaPropertiesXml = () => (
-    `<hh:paraProperties itemCnt="7">` +
+    `<hh:paraProperties itemCnt="9">` +
     buildParaPrXml(0, 'LEFT') +
     buildParaPrXml(1, 'CENTER') +
     // 2부 사진 페이지 전용 — 사진-캡션 사이 여백(next 280 + prev 200)을 두고,
@@ -393,6 +414,8 @@ const buildParaPropertiesXml = () => (
     buildParaPrXml(PHOTO_CAPTION_PARA, 'CENTER', { lineSpacing: 120, prev: PHOTO_CAPTION_PREV, next: PHOTO_CAPTION_NEXT }) +
     // 6: 빈 줄(엔터) — 날짜/빈줄/사진이 쪽 경계에서 떨어지지 않게 keepWithNext
     buildParaPrXml(PHOTO_BLANK_PARA, 'LEFT', { lineSpacing: 120, keepWithNext: true }) +
+    buildParaPrXml(PARA_PLAN, 'LEFT', { left: CHANGE_LINE_INDENT }) +
+    buildParaPrXml(PARA_RIGHT, 'RIGHT') +
     '</hh:paraProperties>'
 );
 
@@ -444,13 +467,13 @@ const buildHeaderXml = () => (
     '</hh:head>'
 );
 
-const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WIDTH, lineStarts = null, spacing: spacingOverride = null, textheight = null } = {}) => {
+const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WIDTH, lineStarts = null, spacing: spacingOverride = null, textheight = null, lineHeight: lineHeightOverride = null } = {}) => {
     const spacing = spacingOverride != null ? spacingOverride : Math.round(vertsize * 0.6);
     const th = textheight != null ? textheight : vertsize;
     if (!lineStarts || lineStarts.length === 0) {
         return `<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" vertsize="${vertsize}" textheight="${th}" baseline="${baseline}" spacing="${spacing}" horzpos="0" horzsize="${horzsize}" flags="393216"/></hp:linesegarray>`;
     }
-    const lineHeight = Math.round(vertsize * 1.6);
+    const lineHeight = lineHeightOverride != null ? lineHeightOverride : Math.round(vertsize * 1.6);
     const segs = lineStarts
         .map(
             (textpos, i) =>
@@ -460,23 +483,34 @@ const buildLinesegXml = ({ vertsize = 1000, baseline = 850, horzsize = TOTAL_WID
     return `<hp:linesegarray>${segs}</hp:linesegarray>`;
 };
 
-const buildCellXml = ({ pId, text, colAddr, rowAddr, rowSpan = 1, width, height, isHeader = false, bold = false, alignCenter = true }) => {
+// 셀 글자 — '\n' 은 한글 줄바꿈(<hp:lineBreak/>)으로 바꾼다.
+const buildCellTextXml = (text) => {
+    const s = String(text ?? '');
+    if (s === '') return '<hp:t/>';
+    const inner = s.split('\n').map(escapeXml).join('<hp:lineBreak/>');
+    return `<hp:t>${inner}</hp:t>`;
+};
+
+const buildCellXml = ({ pId, text, colAddr, rowAddr, colSpan = 1, rowSpan = 1, width, height, isHeader = false, bold = false, alignCenter = true, fontScale = 1 }) => {
     const borderFillIDRef = isHeader ? 4 : 3;
     const paraPrIDRef = alignCenter ? 1 : 0;
-    const charPrIDRef = bold || isHeader ? 1 : 0;
-    const textXml = text === '' ? '<hp:t/>' : `<hp:t>${escapeXml(text)}</hp:t>`;
+    const small = fontScale < 1;
+    const charPrIDRef = small ? (bold || isHeader ? 8 : 7) : bold || isHeader ? 1 : 0;
+    const vertsize = small ? Math.round(1000 * fontScale) : 1000;
+    const lineHeight = small ? Math.round(1600 * fontScale) : null;
+    const textXml = buildCellTextXml(text);
     const innerWidth = Math.max(0, width - CELL_MARGIN_X * 2);
-    const lineStarts = getLineStarts(text, width);
+    const lineStarts = getLineStarts(text, width, fontScale);
 
     return `<hp:tc name="" header="${isHeader ? 1 : 0}" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="${borderFillIDRef}">
   <hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="CENTER" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">
     <hp:p id="${pId}" paraPrIDRef="${paraPrIDRef}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
       <hp:run charPrIDRef="${charPrIDRef}">${textXml}</hp:run>
-      ${buildLinesegXml({ horzsize: innerWidth, lineStarts })}
+      ${buildLinesegXml({ horzsize: innerWidth, lineStarts, vertsize, baseline: Math.round(vertsize * 0.85), lineHeight, spacing: lineHeight != null ? lineHeight - vertsize : null })}
     </hp:p>
   </hp:subList>
   <hp:cellAddr colAddr="${colAddr}" rowAddr="${rowAddr}"/>
-  <hp:cellSpan colSpan="1" rowSpan="${rowSpan}"/>
+  <hp:cellSpan colSpan="${colSpan}" rowSpan="${rowSpan}"/>
   <hp:cellSz width="${width}" height="${height}"/>
   <hp:cellMargin left="${CELL_MARGIN_X}" right="${CELL_MARGIN_X}" top="${CELL_MARGIN_Y}" bottom="${CELL_MARGIN_Y}"/>
 </hp:tc>`;
@@ -658,10 +692,19 @@ const computePhotoDisplay = (pixW, pixH) => {
     };
 };
 
-const buildPhotoCaption = ({ photo }) => {
-    // 전수장학생 5명: "{이름} 전수장학생" / 일반 회원·게스트: "{이름}" / 단체 사진(빈 이름): "단체"
-    // — 장소·행사명은 넣지 않는다.
-    return formatStudentCaption(photo.attendee_name);
+// '사진 통합' 보고서 캡션 — "{이름} {역할}" (예: '구여필 전수장학생', '김춘교 이수자')
+// 강의 구분이 교육·전체모임이 아니면(공연·발표회·경연대회·심사·수상 등) 줄 오른쪽에 장소/행사명을 붙인다.
+//   예: '구여필 전수장학생 (가곡 이음공연)'
+const isEventCategory = (category) => {
+    const c = String(category || '').trim();
+    return Boolean(c) && c !== '교육' && c !== '전체모임';
+};
+
+const buildLecturePhotoCaption = (lecture, photo, roleLists) => {
+    const base = formatRoleCaption(photo && photo.attendee_name, roleLists);
+    const place = String((lecture && lecture.location) || '').trim();
+    if (place && isEventCategory(lecture && lecture.category)) return `${base} (${place})`;
+    return base;
 };
 
 // 한컴오피스가 저장하는 그림 개체(hp:pic) 순서·태그를 그대로 따른다.
@@ -752,15 +795,17 @@ const buildPhotoCaptionParagraph = (alloc, caption) => (
 // pageBreak="1"을 걸어 강제로 다음 쪽을 시작한다.
 // 빈 줄은 날짜 바로 아래(날짜↔사진)와, 같은 쪽에 다음 사진(같은 날짜든 다음 날짜든)이 이어지는
 // 캡션 바로 뒤에 넣는다. 쪽이 찬 사진의 캡션 뒤에는 넣지 않는다(다음 장은 새 쪽에서 시작).
-const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
+const buildPhotoSheetXml = (dateGroups, alloc, titleText, { firstPageBreak = true, sectionRunXml = '' } = {}) => {
     let xml = '';
     let photosOnPage = 0;
 
     dateGroups.forEach(({ date, entries }, groupIndex) => {
-        // 페이지 제목 — 가운데 정렬, 2부 맨 처음에만 새 쪽으로 시작한다.
+        // 페이지 제목 — 가운데 정렬, 맨 처음 1번만. 사진 문서만으로 시작하면(firstPageBreak=false)
+        // 첫 문단에 secPr·쪽 번호 꼬리말을 넣는다.
         if (groupIndex === 0) {
             xml +=
-                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_TITLE_PARA}" styleIDRef="0" pageBreak="1" columnBreak="0" merged="0">` +
+                `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_TITLE_PARA}" styleIDRef="0" pageBreak="${firstPageBreak ? '1' : '0'}" columnBreak="0" merged="0">` +
+                sectionRunXml +
                 `<hp:run charPrIDRef="${PHOTO_TITLE_CHARPR}"><hp:t>${escapeXml(titleText)}</hp:t></hp:run>` +
                 buildLinesegXml({ vertsize: PHOTO_TITLE_VERT, baseline: Math.round(PHOTO_TITLE_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_TITLE_SPACING }) +
                 '</hp:p>';
@@ -856,19 +901,353 @@ const buildPageNumberFooterXml = (paraId) =>
     '<hp:run charPrIDRef="0"><hp:ctrl><hp:autoNum num="1" numType="PAGE"><hp:autoNumFormat type="DIGIT" userChar="" prefixChar="" suffixChar="" supscript="0"/></hp:autoNum></hp:ctrl></hp:run>' +
     buildLinesegXml({ vertsize: 1000, baseline: 850, horzsize: TOTAL_WIDTH, spacing: 600 }) +
     '</hp:p></hp:subList></hp:footer></hp:ctrl></hp:run>';
+// ===========================================================================
+// 공통 패키지 조립 · 다운로드 도우미
+// ===========================================================================
 
-export const generateHwpxDocument = async (lectures, photosByLecture = {}, options = {}) => {
+const buildVersionXml = () =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="12, 0, 0, 535 WIN32LEWindows_10"/>';
+
+const buildContainerXml = () =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    '<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf">' +
+    '<ocf:rootfiles>' +
+    '<ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>' +
+    '<ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/>' +
+    '<ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/>' +
+    '</ocf:rootfiles>' +
+    '</ocf:container>';
+
+const buildManifestXml = () =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    '<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>';
+
+const buildContainerRdfXml = () =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+    '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/header.xml"/></rdf:Description>' +
+    '<rdf:Description rdf:about="Contents/header.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#HeaderFile"/></rdf:Description>' +
+    '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/section0.xml"/></rdf:Description>' +
+    '<rdf:Description rdf:about="Contents/section0.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#SectionFile"/></rdf:Description>' +
+    '<rdf:Description rdf:about=""><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#Document"/></rdf:Description>' +
+    '</rdf:RDF>';
+
+const buildSettingsXml = () =>
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+    '<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0">' +
+    '<ha:CaretPosition listIDRef="0" paraIDRef="0" pos="16"/>' +
+    '</ha:HWPApplicationSetting>';
+
+const assembleHwpxBlob = ({ title, sectionXml, binDataEntries = [], photoManifestItems = [], previewText = '' }) => {
+    const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const contentHpf =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        `<opf:package ${HWPX_NS} version="" unique-identifier="" id="">` +
+        '<opf:metadata>' +
+        `<opf:title>${escapeXml(title)}</opf:title>` +
+        '<opf:language>ko</opf:language>' +
+        '<opf:meta name="creator" content="text">hanjayee</opf:meta>' +
+        '<opf:meta name="subject" content="text"/>' +
+        '<opf:meta name="description" content="text"/>' +
+        '<opf:meta name="lastsaveby" content="text">hanjayee</opf:meta>' +
+        `<opf:meta name="CreatedDate" content="text">${nowIso}</opf:meta>` +
+        `<opf:meta name="ModifiedDate" content="text">${nowIso}</opf:meta>` +
+        '<opf:meta name="date" content="text"/>' +
+        '<opf:meta name="keyword" content="text"/>' +
+        '</opf:metadata>' +
+        '<opf:manifest>' +
+        '<opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>' +
+        '<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>' +
+        '<opf:item id="settings" href="settings.xml" media-type="application/xml"/>' +
+        photoManifestItems.join('') +
+        '</opf:manifest>' +
+        '<opf:spine>' +
+        '<opf:itemref idref="header" linear="yes"/>' +
+        '<opf:itemref idref="section0" linear="yes"/>' +
+        '</opf:spine>' +
+        '</opf:package>';
+
+    return createZipBlob([
+        { name: 'mimetype', content: 'application/hwp+zip' },
+        { name: 'version.xml', content: buildVersionXml() },
+        { name: 'Contents/header.xml', content: buildHeaderXml() },
+        { name: 'Contents/section0.xml', content: sectionXml },
+        ...binDataEntries,
+        { name: 'Preview/PrvText.txt', content: previewText },
+        { name: 'settings.xml', content: buildSettingsXml() },
+        { name: 'META-INF/container.rdf', content: buildContainerRdfXml() },
+        { name: 'Contents/content.hpf', content: contentHpf },
+        { name: 'META-INF/container.xml', content: buildContainerXml() },
+        { name: 'META-INF/manifest.xml', content: buildManifestXml() },
+    ]);
+};
+
+const triggerDownload = (blob, fileName) => {
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+};
+
+const formatKoreanDate = (date) => `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일`;
+
+const lectureYearOf = (lecture) => {
+    const s = String((lecture && lecture.date) || '');
+    const m = /^(\d{4})/.exec(s);
+    if (m) return Number(m[1]);
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d.getFullYear();
+};
+
+/** 실적보고서의 기준 연도 — 강의가 가장 많은 해(같으면 더 최근 해), 강의가 없으면 올해 */
+export const getReportYear = (lectures, fallback = new Date().getFullYear()) => {
+    const counts = new Map();
+    (lectures || []).forEach((lecture) => {
+        const y = lectureYearOf(lecture);
+        if (y) counts.set(y, (counts.get(y) || 0) + 1);
+    });
+    if (counts.size === 0) return fallback;
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0];
+};
+
+const resolveHeritageTitle = (options = {}) => {
+    const raw =
+        options.heritageTitle !== undefined
+            ? options.heritageTitle
+            : options.roster && options.roster.heritageTitle;
+    const text = String(raw ?? '').trim();
+    return text || '가 곡';
+};
+
+const heritageShortName = (title) => String(title || '').replace(/\s+/g, '') || '가곡';
+
+const formatSpacedName = (name) => String(name || '').trim().split('').join(' ');
+
+// 1부 머리 「보유자명/전승교육사명 :  한 자 이 보유자        김 재 락 전승교육사」
+const buildInstructorsLine = () =>
+    '보유자명/전승교육사명 :  ' +
+    INSTRUCTORS.map((instructor) => `${formatSpacedName(instructor.name)} ${instructor.role}`).join('        ');
+
+// ---------------------------------------------------------------------------
+// 문단 도우미
+// ---------------------------------------------------------------------------
+
+const textToRunXml = (text) =>
+    text === '' || text == null ? '<hp:t/>' : `<hp:t>${escapeXml(text).split('\n').join('<hp:lineBreak/>')}</hp:t>`;
+
+const buildSectionPrRunXml = () =>
+    `<hp:run charPrIDRef="0">${buildSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>`;
+
+const buildParagraphXml = (
+    id,
+    { paraPr = PARA_LEFT, charPr = 0, text = '', vertsize = 1000, spacing = null, pageBreak = false, extraRunXml = '' }
+) => {
+    const sp = spacing != null ? spacing : Math.round(vertsize * 0.6);
+    return (
+        `<hp:p id="${id}" paraPrIDRef="${paraPr}" styleIDRef="0" pageBreak="${pageBreak ? '1' : '0'}" columnBreak="0" merged="0">` +
+        extraRunXml +
+        `<hp:run charPrIDRef="${charPr}">${textToRunXml(text)}</hp:run>` +
+        buildLinesegXml({ vertsize, baseline: Math.round(vertsize * 0.85), horzsize: TOTAL_WIDTH, spacing: sp, lineStarts: getLineStarts(text, TOTAL_WIDTH) }) +
+        '</hp:p>'
+    );
+};
+
+const makeIdAlloc = () => ({
+    p: 0,
+    pic: 0,
+    nextPid() {
+        return this.p++;
+    },
+    nextPic() {
+        return this.pic++;
+    },
+});
+
+// ===========================================================================
+// ① 실적보고서(1부) + 내년도 전수교육 계획서(2부)
+// ===========================================================================
+
+// 계획서·명단 표 글자 크기 — 원본 양식과 같은 9pt (1부 실적 표는 기존 10pt 그대로)
+const TABLE_FONT_SCALE = 0.9;
+const TABLE_LINE_HEIGHT = Math.round(LINE_HEIGHT * TABLE_FONT_SCALE); // 1440
+const TABLE_ROW_OPTIONS = { fontScale: TABLE_FONT_SCALE, lineHeight: TABLE_LINE_HEIGHT };
+
+// 2부 계획서 표 — 원본 5열 비율(전수교육 세부계획 / 월 / 세부계획 3열)을 본문 폭 42520 에 맞춘 너비
+const PLAN_COL_WIDTHS = [6630, 5280, 10204, 10204, 10202];
+const PLAN_TEXT_WIDTH = PLAN_COL_WIDTHS[2] + PLAN_COL_WIDTHS[3] + PLAN_COL_WIDTHS[4];
+const PLAN_INFO_COL2_WIDTH = PLAN_COL_WIDTHS[0] + PLAN_COL_WIDTHS[1];
+const PLAN_TABLE_WIDTH = PLAN_COL_WIDTHS.reduce((sum, w) => sum + w, 0);
+const PLAN_TABLE_HEADERS = { info: '무형유산 명칭', owner: '보유자명/전승교육사명', detail: '전수교육 세부계획' };
+
+const groupConsecutiveMonths = (months) => {
+    const groups = [];
+    months.forEach((text, index) => {
+        const last = groups[groups.length - 1];
+        if (last && last.text === text) {
+            last.count += 1;
+        } else {
+            groups.push({ start: index, count: 1, text });
+        }
+    });
+    return groups;
+};
+
+// 2부 · {year+1}년 전수교육 계획서 표 (1월~12월)
+const buildPlanTableXml = (ids, { heritageTitle, months }) => {
+    const [w0, w1, w2, w3, w4] = PLAN_COL_WIDTHS;
+    const cell = (opts) => buildCellXml({ fontScale: TABLE_FONT_SCALE, ...opts });
+    const signatureText = `${formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '')} (서명)`;
+    const infoTexts = [PLAN_TABLE_HEADERS.info, heritageTitle, PLAN_TABLE_HEADERS.owner, signatureText];
+    const infoWidths = [PLAN_INFO_COL2_WIDTH, w2, w3, w4];
+    const infoHeight = calcRowHeight(infoTexts, infoWidths, TABLE_ROW_OPTIONS);
+
+    const baseMonthH = calcRowHeight(['12월'], [w1], TABLE_ROW_OPTIONS);
+    const groups = groupConsecutiveMonths(months);
+    const rowHeights = new Array(12).fill(baseMonthH);
+    groups.forEach((group) => {
+        const textH = calcRowHeight([group.text], [PLAN_TEXT_WIDTH], TABLE_ROW_OPTIONS);
+        const totalH = Math.max(textH, group.count * baseMonthH);
+        rowHeights[group.start] = totalH - (group.count - 1) * baseMonthH;
+    });
+    const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
+    const tableHeight = infoHeight + monthsTotalH;
+    const totalRows = 1 + 12;
+
+    const rowsXml = [];
+    rowsXml.push(
+        `<hp:tr>${[
+            cell({
+                pId: ids.nextPid(),
+                text: infoTexts[0],
+                colAddr: 0,
+                rowAddr: 0,
+                colSpan: 2,
+                width: infoWidths[0],
+                height: infoHeight,
+                bold: true,
+            }),
+            cell({
+                pId: ids.nextPid(),
+                text: infoTexts[1],
+                colAddr: 2,
+                rowAddr: 0,
+                width: infoWidths[1],
+                height: infoHeight,
+                bold: true,
+            }),
+            cell({
+                pId: ids.nextPid(),
+                text: infoTexts[2],
+                colAddr: 3,
+                rowAddr: 0,
+                width: infoWidths[2],
+                height: infoHeight,
+                bold: true,
+            }),
+            cell({
+                pId: ids.nextPid(),
+                text: infoTexts[3],
+                colAddr: 4,
+                rowAddr: 0,
+                width: infoWidths[3],
+                height: infoHeight,
+                alignCenter: true,
+            }),
+        ].join('')}</hp:tr>`
+    );
+
+    const groupAtStart = new Map(groups.map((group) => [group.start, group]));
+    for (let i = 0; i < 12; i += 1) {
+        const rowAddr = i + 1;
+        const cells = [];
+        if (i === 0) {
+            cells.push(
+                cell({
+                    pId: ids.nextPid(),
+                    text: PLAN_TABLE_HEADERS.detail,
+                    colAddr: 0,
+                    rowAddr,
+                    rowSpan: 12,
+                    width: w0,
+                    height: monthsTotalH,
+                    bold: true,
+                })
+            );
+        }
+        cells.push(
+            cell({
+                pId: ids.nextPid(),
+                text: `${i + 1}월`,
+                colAddr: 1,
+                rowAddr,
+                width: w1,
+                height: rowHeights[i],
+                bold: true,
+            })
+        );
+        const group = groupAtStart.get(i);
+        if (group) {
+            const groupHeight = rowHeights.slice(i, i + group.count).reduce((sum, h) => sum + h, 0);
+            cells.push(
+                cell({
+                    pId: ids.nextPid(),
+                    text: group.text,
+                    colAddr: 2,
+                    rowAddr,
+                    colSpan: 3,
+                    rowSpan: group.count,
+                    width: PLAN_TEXT_WIDTH,
+                    height: groupHeight,
+                    alignCenter: false,
+                })
+            );
+        }
+        rowsXml.push(`<hp:tr>${cells.join('')}</hp:tr>`);
+    }
+
+    return {
+        rowCount: totalRows,
+        height: tableHeight,
+        xml:
+            `<hp:tbl id="2" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="5" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
+            `<hp:sz width="${PLAN_TABLE_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
+            '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+            '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
+            '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+            `${rowsXml.join('\n        ')}` +
+            '</hp:tbl>',
+    };
+};
+
+export const generateHwpxDocument = async (lectures, options = {}) => {
     if (!lectures || lectures.length === 0) {
         alert('데이터가 없습니다.');
         return null;
     }
 
-    const getPhotos =
-        typeof photosByLecture === 'function'
-            ? photosByLecture
-            : (id) => (photosByLecture && (photosByLecture[String(id)] ?? photosByLecture[id])) || [];
+    const reportDate =
+        options.reportDate instanceof Date && !Number.isNaN(options.reportDate.getTime())
+            ? options.reportDate
+            : new Date();
+    const requestedYear = Number(options.year);
+    const year =
+        Number.isFinite(requestedYear) && requestedYear > 0
+            ? Math.trunc(requestedYear)
+            : getReportYear(lectures, reportDate.getFullYear());
+    const nextYear = year + 1;
+    const heritageTitle = resolveHeritageTitle(options);
+    const heritageName = heritageShortName(heritageTitle);
+    const plan = resolvePlanSettings(options.reportSettings);
 
-    const sortedLectures = [...lectures].sort((a, b) => new Date(a.date) - new Date(b.date));
+    const yearLectures = lectures.filter((lecture) => lectureYearOf(lecture) === year);
+    const targetLectures = yearLectures.length > 0 ? yearLectures : lectures;
+
+    const sortedLectures = [...targetLectures].sort((a, b) => new Date(a.date) - new Date(b.date));
     const groupedByMonth = {};
     sortedLectures.forEach((l) => {
         const month = format(parseISO(l.date), 'M월');
@@ -876,8 +1255,15 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
         groupedByMonth[month].push(l);
     });
 
-    const title = '2026 대전광역시 무형유산 전수교육 실적보고서';
-    let pId = 2; // 0: 제목 문단, 1: 표 문단
+    const title = `${year} 대전광역시 무형유산 ${heritageName} 전수교육 실적보고서`;
+
+    const ids = makeIdAlloc();
+    const pTitle = ids.nextPid();
+    const pSubName = ids.nextPid();
+    const pSubOwner = ids.nextPid();
+    const pTable = ids.nextPid();
+    const footerPid = ids.nextPid();
+
     const rowsXml = [];
     const previewLines = [];
     const rowHeights = [];
@@ -889,7 +1275,7 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
     rowsXml.push(`<hp:tr>${headers
         .map((label, colIdx) =>
             buildCellXml({
-                pId: pId++,
+                pId: ids.nextPid(),
                 text: label,
                 colAddr: colIdx,
                 rowAddr: 0,
@@ -927,9 +1313,9 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
             );
             return { dateStr, timeStr, locationStr, attendeesString, categoryStr, height };
         });
-        const monthHeight = plans.reduce((sum, plan) => sum + plan.height, 0);
+        const monthHeight = plans.reduce((sum, planItem) => sum + planItem.height, 0);
 
-        plans.forEach((plan, idx) => {
+        plans.forEach((planItem, idx) => {
             const isFirst = idx === 0;
             const cells = [];
             const rowTexts = [];
@@ -937,7 +1323,7 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
             if (isFirst) {
                 cells.push(
                     buildCellXml({
-                        pId: pId++,
+                        pId: ids.nextPid(),
                         text: month,
                         colAddr: 0,
                         rowAddr,
@@ -952,65 +1338,65 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
 
             cells.push(
                 buildCellXml({
-                    pId: pId++,
-                    text: plan.dateStr,
+                    pId: ids.nextPid(),
+                    text: planItem.dateStr,
                     colAddr: 1,
                     rowAddr,
                     width: COL_WIDTHS[1],
-                    height: plan.height,
+                    height: planItem.height,
                 })
             );
             cells.push(
                 buildCellXml({
-                    pId: pId++,
-                    text: plan.timeStr,
+                    pId: ids.nextPid(),
+                    text: planItem.timeStr,
                     colAddr: 2,
                     rowAddr,
                     width: COL_WIDTHS[2],
-                    height: plan.height,
+                    height: planItem.height,
                 })
             );
             cells.push(
                 buildCellXml({
-                    pId: pId++,
-                    text: plan.locationStr,
+                    pId: ids.nextPid(),
+                    text: planItem.locationStr,
                     colAddr: 3,
                     rowAddr,
                     width: COL_WIDTHS[3],
-                    height: plan.height,
+                    height: planItem.height,
                 })
             );
             cells.push(
                 buildCellXml({
-                    pId: pId++,
-                    text: plan.attendeesString,
+                    pId: ids.nextPid(),
+                    text: planItem.attendeesString,
                     colAddr: 4,
                     rowAddr,
                     width: COL_WIDTHS[4],
-                    height: plan.height,
+                    height: planItem.height,
                     alignCenter: false,
                 })
             );
             cells.push(
                 buildCellXml({
-                    pId: pId++,
-                    text: plan.categoryStr,
+                    pId: ids.nextPid(),
+                    text: planItem.categoryStr,
                     colAddr: 5,
                     rowAddr,
                     width: COL_WIDTHS[5],
-                    height: plan.height,
+                    height: planItem.height,
                 })
             );
 
             rowTexts.push(
-                plan.dateStr,
-                plan.timeStr,
-                plan.locationStr,
-                plan.attendeesString,
-                plan.categoryStr
+                planItem.dateStr,
+                planItem.timeStr,
+                planItem.locationStr,
+                planItem.attendeesString,
+                planItem.categoryStr
             );
             previewLines.push(rowTexts.join('\t'));
-            rowHeights.push(plan.height);
+            rowHeights.push(planItem.height);
 
             rowsXml.push(`<hp:tr>${cells.join('')}</hp:tr>`);
             rowAddr++;
@@ -1020,252 +1406,22 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
     const totalRows = rowAddr;
     const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
 
-    // 주의: 'tagetApplication'은 오타가 아니다. 한컴오피스가 실제로 쓰는 속성명이며,
-    // 'targetApplication'으로 바로잡으면 한글이 파일을 열다가 그대로 종료된다.
-    const versionXml =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<hv:HCFVersion xmlns:hv="http://www.hancom.co.kr/hwpml/2011/version" tagetApplication="WORDPROCESSOR" major="5" minor="1" micro="1" buildNumber="0" os="1" xmlVersion="1.5" application="Hancom Office Hangul" appVersion="12, 0, 0, 535 WIN32LEWindows_10"/>';
-
-    const containerXml =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:hpf="http://www.hancom.co.kr/schema/2011/hpf">' +
-        '<ocf:rootfiles>' +
-        '<ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/>' +
-        '<ocf:rootfile full-path="Preview/PrvText.txt" media-type="text/plain"/>' +
-        '<ocf:rootfile full-path="META-INF/container.rdf" media-type="application/rdf+xml"/>' +
-        '</ocf:rootfiles>' +
-        '</ocf:container>';
-
-    const manifestXml =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"/>';
-
-    const containerRdf =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
-        '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/header.xml"/></rdf:Description>' +
-        '<rdf:Description rdf:about="Contents/header.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#HeaderFile"/></rdf:Description>' +
-        '<rdf:Description rdf:about=""><ns0:hasPart xmlns:ns0="http://www.hancom.co.kr/hwpml/2016/meta/pkg#" rdf:resource="Contents/section0.xml"/></rdf:Description>' +
-        '<rdf:Description rdf:about="Contents/section0.xml"><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#SectionFile"/></rdf:Description>' +
-        '<rdf:Description rdf:about=""><rdf:type rdf:resource="http://www.hancom.co.kr/hwpml/2016/meta/pkg#Document"/></rdf:Description>' +
-        '</rdf:RDF>';
-
-    const settingsXml =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        '<ha:HWPApplicationSetting xmlns:ha="http://www.hancom.co.kr/hwpml/2011/app" xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0">' +
-        '<ha:CaretPosition listIDRef="0" paraIDRef="0" pos="16"/>' +
-        '</ha:HWPApplicationSetting>';
-
-    const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-
     // -----------------------------------------------------------------------
-    // 2부 · 전수장학생 사진 + 3부 · 전승사진 페이지 준비
-    //   · 2부: 강의(일정)에 연결된 사진 — 1장 이상일 때만
-    //   · 3부: 설정 모달에서 넣은 전승사진 — 1장 이상일 때만, 새 쪽에서 시작
-    //   두 부 모두 같은 제목·날짜·빈 줄·사진·캡션 규격, 쪽당 2장 강제 나눔,
-    //   같은 BinData 번호(image1, image2…)를 이어서 쓴다.
+    // 1부 문단: 제목 → 명칭/보유자 줄 → 실적 표 → 조례 제출 문구 → 날짜 → 귀하
     // -----------------------------------------------------------------------
-    const titles = resolvePartTitles(options.reportSettings);
-    const heritagePhotos = Array.isArray(options.heritagePhotos) ? options.heritagePhotos : [];
-
-    const photoEntries = [];
-    sortedLectures.forEach((lecture) => {
-        (getPhotos(lecture.id) || []).forEach((photo) => {
-            photoEntries.push({ lecture, photo });
-        });
+    let part1Xml = '';
+    part1Xml += buildParagraphXml(pTitle, {
+        paraPr: PARA_CENTER,
+        charPr: 2,
+        text: title,
+        vertsize: 1600,
+        spacing: 960,
+        extraRunXml: buildSectionPrRunXml() + buildPageNumberFooterXml(footerPid),
     });
-
-    let photoSectionXml = '';
-    const binDataEntries = [];
-    const photoManifestItems = [];
-    let photoPreviewText = '';
-    let binSeq = 0;
-    const registerPhotoAsset = (entry) => {
-        binSeq += 1;
-        entry.itemId = `image${binSeq}`;
-        entry.fileName = `img_${String(binSeq).padStart(3, '0')}.jpg`;
-        binDataEntries.push({ name: `BinData/${entry.fileName}`, content: entry.bytes });
-        photoManifestItems.push(
-            `<opf:item id="${entry.itemId}" href="BinData/${entry.fileName}" media-type="image/jpeg" isEmbeded="1"/>`
-        );
-    };
-
-    // 1부에서 이미 쓴 문단 id 다음부터 이어서 부여한다 (2부 → 3부 → 꼬리말 순서)
-    const alloc = {
-        pId,
-        picId: 0,
-        nextPid() {
-            return this.pId++;
-        },
-        nextPic() {
-            return this.picId++;
-        },
-    };
-
-    // --- 2부 · 전수장학생 사진 ------------------------------------------------
-    if (photoEntries.length > 0) {
-        const prepared = await Promise.all(
-            photoEntries.map(async (entry) => {
-                try {
-                    const asset = await loadPhotoAsset(entry.photo.photo_url);
-                    const { displayW, displayH } = computePhotoDisplay(asset.pixW, asset.pixH);
-                    return {
-                        ...entry,
-                        ok: true,
-                        bytes: asset.bytes,
-                        pixW: asset.pixW,
-                        pixH: asset.pixH,
-                        displayW,
-                        displayH,
-                        caption: buildPhotoCaption(entry),
-                    };
-                } catch (err) {
-                    console.warn(
-                        '사진을 불러오지 못해 안내 문구로 대체합니다:',
-                        entry.photo && entry.photo.photo_url,
-                        err && err.message ? err.message : err
-                    );
-                    return { ...entry, ok: false, caption: buildPhotoCaption(entry) };
-                }
-            })
-        );
-
-        prepared.forEach((entry) => {
-            if (entry.ok) registerPhotoAsset(entry);
-        });
-
-        const dateGroups = [];
-        const dateIndex = new Map();
-        prepared.forEach((entry) => {
-            const key = format(parseISO(entry.lecture.date), 'yyyy-MM-dd');
-            if (!dateIndex.has(key)) {
-                dateIndex.set(key, dateGroups.length);
-                dateGroups.push({ date: format(parseISO(entry.lecture.date), 'yyyy. M. d.'), entries: [] });
-            }
-            dateGroups[dateIndex.get(key)].entries.push(entry);
-        });
-
-        photoSectionXml += buildPhotoSheetXml(dateGroups, alloc, titles.part2Title);
-
-        const okCount = prepared.filter((e) => e.ok).length;
-        photoPreviewText +=
-            `\r\n[${titles.part2Title}]\r\n` +
-            dateGroups.map((g) => `${g.date}: ${g.entries.length}장`).join('\r\n') +
-            `\r\n`;
-        photoPreviewText += okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`;
-        photoPreviewText += '\r\n';
-    }
-
-    // --- 3부 · 전승사진 -------------------------------------------------------
-    if (heritagePhotos.length > 0) {
-        const sortedHeritage = [...heritagePhotos].sort((a, b) => {
-            const da = normalizeHeritageDate(a.date);
-            const db = normalizeHeritageDate(b.date);
-            return da.localeCompare(db) || (a.order ?? 0) - (b.order ?? 0);
-        });
-
-        const preparedHeritage = await Promise.all(
-            sortedHeritage.map(async (photo) => {
-                const caption = String(photo.caption ?? '').trim() || '사진';
-                const date = normalizeHeritageDate(photo.date);
-                try {
-                    if (!photo.blob) throw new Error('사진 데이터가 없습니다.');
-                    const asset = await loadHeritageAsset(photo.blob);
-                    const { displayW, displayH } = computePhotoDisplay(asset.pixW, asset.pixH);
-                    return {
-                        ok: true,
-                        date,
-                        caption,
-                        bytes: asset.bytes,
-                        pixW: asset.pixW,
-                        pixH: asset.pixH,
-                        displayW,
-                        displayH,
-                    };
-                } catch (err) {
-                    console.warn(
-                        '전승사진을 불러오지 못해 안내 문구로 대체합니다:',
-                        photo && (photo.sourceName || photo.caption),
-                        err && err.message ? err.message : err
-                    );
-                    return { ok: false, date, caption };
-                }
-            })
-        );
-
-        preparedHeritage.forEach((entry) => {
-            if (entry.ok) registerPhotoAsset(entry);
-        });
-
-        const heritageDateGroups = [];
-        const heritageDateIndex = new Map();
-        preparedHeritage.forEach((entry) => {
-            const key = entry.date;
-            if (!heritageDateIndex.has(key)) {
-                heritageDateIndex.set(key, heritageDateGroups.length);
-                heritageDateGroups.push({ date: format(parseISO(key), 'yyyy. M. d.'), entries: [] });
-            }
-            heritageDateGroups[heritageDateIndex.get(key)].entries.push(entry);
-        });
-
-        // 3부 제목 문단은 pageBreak="1" 이라 2부가 끝난 쪽(또는 1부가 끝난 쪽) 다음 새 쪽에서 시작한다.
-        photoSectionXml += buildPhotoSheetXml(heritageDateGroups, alloc, titles.part3Title);
-
-        const okCount = preparedHeritage.filter((e) => e.ok).length;
-        photoPreviewText +=
-            `\r\n[${titles.part3Title}]\r\n` +
-            heritageDateGroups.map((g) => `${g.date}: ${g.entries.length}장`).join('\r\n') +
-            `\r\n`;
-        photoPreviewText += okCount === preparedHeritage.length ? `총 ${preparedHeritage.length}장` : `총 ${preparedHeritage.length}장 중 ${okCount}장 포함`;
-        photoPreviewText += '\r\n';
-    }
-
-    // 쪽 번호(가운데 하단) 꼬리말 — 1·2·3부 모든 쪽에 1, 2, 3… 이 찍힌다.
-    const pageNumberRunXml = buildPageNumberFooterXml(alloc.nextPid());
-
-    const contentHpf =
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        `<opf:package ${HWPX_NS} version="" unique-identifier="" id="">` +
-        '<opf:metadata>' +
-        `<opf:title>${escapeXml(title)}</opf:title>` +
-        '<opf:language>ko</opf:language>' +
-        '<opf:meta name="creator" content="text">hanjayee</opf:meta>' +
-        '<opf:meta name="subject" content="text"/>' +
-        '<opf:meta name="description" content="text"/>' +
-        '<opf:meta name="lastsaveby" content="text">hanjayee</opf:meta>' +
-        `<opf:meta name="CreatedDate" content="text">${nowIso}</opf:meta>` +
-        `<opf:meta name="ModifiedDate" content="text">${nowIso}</opf:meta>` +
-        '<opf:meta name="date" content="text"/>' +
-        '<opf:meta name="keyword" content="text"/>' +
-        '</opf:metadata>' +
-        '<opf:manifest>' +
-        '<opf:item id="header" href="Contents/header.xml" media-type="application/xml"/>' +
-        '<opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/>' +
-        '<opf:item id="settings" href="settings.xml" media-type="application/xml"/>' +
-        photoManifestItems.join('') +
-        '</opf:manifest>' +
-        '<opf:spine>' +
-        '<opf:itemref idref="header" linear="yes"/>' +
-        '<opf:itemref idref="section0" linear="yes"/>' +
-        '</opf:spine>' +
-        '</opf:package>';
-
-    const headerXml = buildHeaderXml();
-
-    const previewText = `${title}\r\n${previewLines.join('\r\n')}\r\n` + photoPreviewText;
-
-    const sectionXml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
-        `<hs:sec ${HWPX_NS}>` +
-        // 제목 문단: secPr + colPr + 꼬리말(쪽 번호) + 제목 텍스트
-        '<hp:p id="0" paraPrIDRef="1" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">' +
-        `<hp:run charPrIDRef="0">${buildSecPrXml()}<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl></hp:run>` +
-        pageNumberRunXml +
-        `<hp:run charPrIDRef="2"><hp:t>${escapeXml(title)}</hp:t></hp:run>` +
-        buildLinesegXml({ vertsize: 1600, baseline: 1360, horzsize: TOTAL_WIDTH }) +
-        '</hp:p>' +
-        // 표 문단
-        '<hp:p id="1" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">' +
+    part1Xml += buildParagraphXml(pSubName, { charPr: 1, text: `무형유산 명칭 : ${heritageTitle}` });
+    part1Xml += buildParagraphXml(pSubOwner, { charPr: 1, text: buildInstructorsLine() });
+    part1Xml +=
+        `<hp:p id="${pTable}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         '<hp:run charPrIDRef="0">' +
         `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="6" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
         `<hp:sz width="${TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
@@ -1277,40 +1433,475 @@ export const generateHwpxDocument = async (lectures, photosByLecture = {}, optio
         '<hp:t> </hp:t>' +
         '</hp:run>' +
         buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
-        '</hp:p>' +
-        photoSectionXml +
-        '</hs:sec>'
-    );
+        '</hp:p>';
 
-    return createZipBlob([
-        { name: 'mimetype', content: 'application/hwp+zip' },
-        { name: 'version.xml', content: versionXml },
-        { name: 'Contents/header.xml', content: headerXml },
-        { name: 'Contents/section0.xml', content: sectionXml },
-        ...binDataEntries,
-        { name: 'Preview/PrvText.txt', content: previewText },
-        { name: 'settings.xml', content: settingsXml },
-        { name: 'META-INF/container.rdf', content: containerRdf },
-        { name: 'Contents/content.hpf', content: contentHpf },
-        { name: 'META-INF/container.xml', content: containerXml },
-        { name: 'META-INF/manifest.xml', content: manifestXml },
-    ]);
+    part1Xml += buildParagraphXml(ids.nextPid(), { text: '' });
+    part1Xml += buildParagraphXml(ids.nextPid(), {
+        paraPr: PARA_CENTER,
+        charPr: 0,
+        text: `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이 ${year}년도 전수교육 실적 보고서를 제출합니다.`,
+    });
+    part1Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_RIGHT, charPr: 0, text: formatKoreanDate(reportDate) });
+    part1Xml += buildParagraphXml(ids.nextPid(), { text: '' });
+    part1Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_LEFT, charPr: 1, text: '대전광역시장 귀하' });
+
+    // -----------------------------------------------------------------------
+    // 2부 · {year+1}년 전수교육 계획서 (새 쪽에서 시작)
+    // -----------------------------------------------------------------------
+    const planTitle = `대전광역시 무형유산 ${nextYear}년 전수교육 계획서`;
+    const planTable = buildPlanTableXml(ids, { heritageTitle, months: plan.months });
+
+    let part2Xml = '';
+    part2Xml += buildParagraphXml(ids.nextPid(), {
+        paraPr: PARA_CENTER,
+        charPr: 2,
+        text: planTitle,
+        vertsize: 1600,
+        spacing: 960,
+        pageBreak: true,
+    });
+    part2Xml +=
+        `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        '<hp:run charPrIDRef="0">' +
+        planTable.xml +
+        '<hp:t> </hp:t>' +
+        '</hp:run>' +
+        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        '</hp:p>';
+    part2Xml += buildParagraphXml(ids.nextPid(), {
+        paraPr: PARA_CENTER,
+        charPr: 0,
+        text: `「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이 ${nextYear}년도 전수교육 계획서를 제출합니다.`,
+    });
+    part2Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_RIGHT, charPr: 0, text: formatKoreanDate(reportDate) });
+    part2Xml += buildParagraphXml(ids.nextPid(), { paraPr: PARA_LEFT, charPr: 1, text: '대전광역시장 귀하' });
+
+    const sectionXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        `<hs:sec ${HWPX_NS}>` +
+        part1Xml +
+        part2Xml +
+        '</hs:sec>';
+
+    const previewText =
+        `${title}\r\n${previewLines.join('\r\n')}\r\n` +
+        `\r\n[${nextYear}년 전수교육 계획서]\r\n` +
+        plan.months.map((_, i) => `${i + 1}월`).join(', ') +
+        '\r\n';
+
+    return assembleHwpxBlob({ title, sectionXml, previewText });
 };
 
-export const downloadHwpxFile = async (lectures, photosByLecture = {}, options = {}) => {
+// ===========================================================================
+// ② 전수·공연사진 통합 보고서 — 모든 사진을 날짜 오름차순(1월→12월) 한 줄로
+// ===========================================================================
+
+const lectureDateKeyOf = (value) => normalizeHeritageDate(value);
+
+export const generatePhotosHwpxDocument = async (lectures, photosByLecture = {}, options = {}) => {
+    const getPhotos =
+        typeof photosByLecture === 'function'
+            ? photosByLecture
+            : (id) => (photosByLecture && (photosByLecture[String(id)] ?? photosByLecture[id])) || [];
+
+    const sortedLectures = [...(lectures || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
+    const entries = [];
+    let seq = 0;
+    sortedLectures.forEach((lecture) => {
+        (getPhotos(lecture.id) || []).forEach((photo) => {
+            entries.push({
+                kind: 'lecture',
+                seq: seq++,
+                dateKey: lectureDateKeyOf(lecture.date),
+                lecture,
+                photo,
+            });
+        });
+    });
+
+    const heritagePhotos = Array.isArray(options.heritagePhotos) ? [...options.heritagePhotos] : [];
+    heritagePhotos
+        .sort(
+            (a, b) =>
+                normalizeHeritageDate(a.date).localeCompare(normalizeHeritageDate(b.date)) ||
+                (a.order ?? 0) - (b.order ?? 0)
+        )
+        .forEach((photo) => {
+            entries.push({ kind: 'heritage', seq: seq++, dateKey: normalizeHeritageDate(photo.date), heritage: photo });
+        });
+
+    if (entries.length === 0) return null;
+
+    entries.sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.seq - b.seq);
+
+    const prepared = await Promise.all(
+        entries.map(async (entry) => {
+            const caption =
+                entry.kind === 'lecture'
+                    ? buildLecturePhotoCaption(entry.lecture, entry.photo, options.roleLists)
+                    : String((entry.heritage && entry.heritage.caption) ?? '').trim() || '사진';
+            try {
+                let asset;
+                if (entry.kind === 'lecture') {
+                    asset = await loadPhotoAsset(entry.photo && entry.photo.photo_url);
+                } else {
+                    if (!entry.heritage || !entry.heritage.blob) throw new Error('사진 데이터가 없습니다.');
+                    asset = await loadHeritageAsset(entry.heritage.blob);
+                }
+                const { displayW, displayH } = computePhotoDisplay(asset.pixW, asset.pixH);
+                return {
+                    ...entry,
+                    ok: true,
+                    bytes: asset.bytes,
+                    pixW: asset.pixW,
+                    pixH: asset.pixH,
+                    displayW,
+                    displayH,
+                    caption,
+                };
+            } catch (err) {
+                console.warn(
+                    '사진을 불러오지 못해 안내 문구로 대체합니다:',
+                    caption,
+                    err && err.message ? err.message : err
+                );
+                return { ...entry, ok: false, caption };
+            }
+        })
+    );
+
+    const binDataEntries = [];
+    const photoManifestItems = [];
+    let binSeq = 0;
+    prepared.forEach((entry) => {
+        if (!entry.ok) return;
+        binSeq += 1;
+        entry.itemId = `image${binSeq}`;
+        entry.fileName = `img_${String(binSeq).padStart(3, '0')}.jpg`;
+        binDataEntries.push({ name: `BinData/${entry.fileName}`, content: entry.bytes });
+        photoManifestItems.push(
+            `<opf:item id="${entry.itemId}" href="BinData/${entry.fileName}" media-type="image/jpeg" isEmbeded="1"/>`
+        );
+    });
+
+    const dateGroups = [];
+    const dateIndex = new Map();
+    prepared.forEach((entry) => {
+        const key = entry.dateKey;
+        if (!dateIndex.has(key)) {
+            dateIndex.set(key, dateGroups.length);
+            dateGroups.push({ date: format(parseISO(key), 'yyyy. M. d.'), entries: [] });
+        }
+        dateGroups[dateIndex.get(key)].entries.push(entry);
+    });
+
+    const year = Number.isFinite(Number(options.year)) && Number(options.year) > 0
+        ? Math.trunc(Number(options.year))
+        : getReportYear(lectures, new Date().getFullYear());
+    const heritageName = heritageShortName(resolveHeritageTitle(options));
+    const title = options.title || `${year}년 대전무형유산 ${heritageName} 전수장학생 전수 및 공연사진`;
+
+    const ids = makeIdAlloc();
+    const footerPid = ids.nextPid();
+    const sectionRunXml = buildSectionPrRunXml() + buildPageNumberFooterXml(footerPid);
+
+    const sectionXml =
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' +
+        `<hs:sec ${HWPX_NS}>` +
+        buildPhotoSheetXml(dateGroups, ids, title, { firstPageBreak: false, sectionRunXml }) +
+        '</hs:sec>';
+
+    const okCount = prepared.filter((entry) => entry.ok).length;
+    const previewText =
+        `${title}\r\n` +
+        dateGroups.map((group) => `${group.date}: ${group.entries.length}장`).join('\r\n') +
+        `\r\n` +
+        (okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`) +
+        '\r\n';
+
+    return assembleHwpxBlob({ title, sectionXml, binDataEntries, photoManifestItems, previewText });
+};
+
+// ===========================================================================
+// ③ 보유자·전수장학생 명단 + 변경 및 신규
+// ===========================================================================
+
+// 원본 7열 너비(4367/4374/8887/10560/5216/8335/11816)를 본문 폭 42520 에 맞춘 값
+const ROSTER_COL_WIDTHS = [3700, 3450, 7900, 7550, 4200, 6000, 9720];
+const ROSTER_TOTAL_WIDTH = ROSTER_COL_WIDTHS.reduce((sum, w) => sum + w, 0);
+const ROSTER_HEADERS = ['구분', '성명', '주민번호', '주소', '기예능', '직업', '통장번호'];
+
+const formatRosterRole = (role) => {
+    const text = String(role ?? '').trim();
+    if (!text) return '';
+    if (text === '전승교육사' || text === '전승') return '전승\n교육사';
+    if (text === '전수장학생' || text === '전수') return '전수\n장학생';
+    return text;
+};
+
+const buildRosterRowXml = (ids, rowAddr, row, height) =>
+    `<hp:tr>${row
+        .map((text, colIdx) =>
+            buildCellXml({
+                fontScale: TABLE_FONT_SCALE,
+                pId: ids.nextPid(),
+                text: text ?? '',
+                colAddr: colIdx,
+                rowAddr,
+                width: ROSTER_COL_WIDTHS[colIdx],
+                height,
+                isHeader: false,
+                bold: false,
+                alignCenter: colIdx !== 3,
+            })
+        )
+        .join('')}</hp:tr>`;
+
+// 변경·신규 항목 → 소제목 + 2열 표 행 (값이 있는 항목만)
+//  상단 제목이 이미 '전수장학생 변경 및 신규'라 소제목은 '1. 신규'·'2. 변경'·'3. 해지'로 짧게 쓴다.
+const CHANGE_HEADINGS = { 신규: '신규', 변경: '변경', 해지: '해지' };
+// 2열 고정 너비 — 왼쪽 라벨(연회색 굵게) / 오른쪽 값
+const CHANGE_COL_WIDTHS = [6600, ROSTER_TOTAL_WIDTH - 6600];
+
+const buildChangeHeading = (changeType) =>
+    CHANGE_HEADINGS[String(changeType ?? '').trim()] || CHANGE_HEADINGS.변경;
+
+const buildChangeRows = (change) => {
+    const pick = (value) => String(value ?? '').trim();
+    const rows = [];
+    if (pick(change.name)) rows.push(['성명', pick(change.name)]);
+    if (pick(change.rrn)) rows.push(['주민번호', pick(change.rrn)]);
+    if (pick(change.address)) rows.push(['주소', pick(change.address)]);
+    if (pick(change.phone)) rows.push(['전화번호', pick(change.phone)]);
+    if (pick(change.bankAccount)) rows.push(['계좌번호', pick(change.bankAccount)]);
+    if (pick(change.reason)) rows.push(['변경사유', pick(change.reason)]);
+    return rows;
+};
+
+// 사람 1명의 변경 내용 — 2열 고정 너비 표. 세로선이 모두 같은 x 위치에 맞는다.
+const buildChangeTableXml = (ids, tableId, rows) => {
+    const [labelW, valueW] = CHANGE_COL_WIDTHS;
+    const heights = rows.map((row) => calcRowHeight(row, CHANGE_COL_WIDTHS, TABLE_ROW_OPTIONS));
+    const tableHeight = heights.reduce((sum, h) => sum + h, 0);
+    const rowsXml = rows
+        .map(
+            (row, rowAddr) =>
+                '<hp:tr>' +
+                buildCellXml({
+                    fontScale: TABLE_FONT_SCALE,
+                    pId: ids.nextPid(),
+                    text: row[0],
+                    colAddr: 0,
+                    rowAddr,
+                    width: labelW,
+                    height: heights[rowAddr],
+                    isHeader: true,
+                    bold: true,
+                }) +
+                buildCellXml({
+                    fontScale: TABLE_FONT_SCALE,
+                    pId: ids.nextPid(),
+                    text: row[1],
+                    colAddr: 1,
+                    rowAddr,
+                    width: valueW,
+                    height: heights[rowAddr],
+                    alignCenter: false,
+                }) +
+                '</hp:tr>'
+        )
+        .join('\n        ');
+    return (
+        `<hp:tbl id="${tableId}" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="${rows.length}" colCnt="2" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
+        `<hp:sz width="${ROSTER_TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+        '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
+        '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+        rowsXml +
+        '</hp:tbl>'
+    );
+};
+
+export const generateRosterHwpxDocument = (rosterInput) => {
+    const roster = normalizeRoster(rosterInput);
+    const targetYear = roster.targetYear;
+    const heritageTitle = roster.heritageTitle;
+    const titleText = `${targetYear}년 대전무형유산 보유자 및 전수장학생 대상자 명단`;
+
+    const ids = makeIdAlloc();
+    const pTitle = ids.nextPid();
+    const pHeritage = ids.nextPid();
+    const pTable = ids.nextPid();
+
+    // 표 행 — 입력된 구성원, 없으면 빈 양식 1행
+    const memberRows = roster.members.map((member) => [
+        formatRosterRole(member.role),
+        member.name,
+        member.rrn,
+        member.address,
+        member.skill,
+        member.job,
+        member.bankAccount,
+    ]);
+    if (memberRows.length === 0) memberRows.push(ROSTER_HEADERS.map(() => ''));
+
+    const headerHeight = calcRowHeight(ROSTER_HEADERS, ROSTER_COL_WIDTHS, TABLE_ROW_OPTIONS);
+    const dataHeights = memberRows.map((row) => calcRowHeight(row, ROSTER_COL_WIDTHS, TABLE_ROW_OPTIONS));
+    const tableHeight = headerHeight + dataHeights.reduce((sum, h) => sum + h, 0);
+    const totalRows = 1 + memberRows.length;
+
+    const rowsXml = [];
+    rowsXml.push(
+        `<hp:tr>${ROSTER_HEADERS.map((label, colIdx) =>
+            buildCellXml({
+                pId: ids.nextPid(),
+                text: label,
+                colAddr: colIdx,
+                rowAddr: 0,
+                width: ROSTER_COL_WIDTHS[colIdx],
+                height: headerHeight,
+                isHeader: true,
+                bold: true,
+                fontScale: TABLE_FONT_SCALE,
+            })
+        ).join('')}</hp:tr>`
+    );
+    memberRows.forEach((row, idx) => {
+        rowsXml.push(buildRosterRowXml(ids, idx + 1, row, dataHeights[idx]));
+    });
+
+    let bodyXml = '';
+    bodyXml += buildParagraphXml(pTitle, {
+        paraPr: PARA_CENTER,
+        charPr: 2,
+        text: titleText,
+        vertsize: 1600,
+        spacing: 960,
+        extraRunXml: buildSectionPrRunXml(),
+    });
+    bodyXml += buildParagraphXml(pHeritage, {
+        paraPr: PARA_RIGHT,
+        charPr: 6,
+        text: `종목명 : ${heritageTitle}`,
+        vertsize: 1200,
+    });
+    bodyXml +=
+        `<hp:p id="${pTable}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+        '<hp:run charPrIDRef="0">' +
+        `<hp:tbl id="1" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="7" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
+        `<hp:sz width="${ROSTER_TOTAL_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        '<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="COLUMN" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/>' +
+        '<hp:outMargin left="283" right="283" top="283" bottom="283"/>' +
+        '<hp:inMargin left="283" right="283" top="141" bottom="141"/>' +
+        `${rowsXml.join('\n        ')}` +
+        '</hp:tbl>' +
+        '<hp:t> </hp:t>' +
+        '</hp:run>' +
+        buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+        '</hp:p>';
+
+    // 변경 및 신규 — 항목이 있을 때만. 사람마다 「1. 신규 전수장학생」 소제목 + 2열 표
+    const changeItems = roster.changes
+        .map((change) => ({ change, rows: buildChangeRows(change) }))
+        .filter((item) => item.rows.length > 0);
+    if (changeItems.length > 0) {
+        bodyXml += buildParagraphXml(ids.nextPid(), { text: '' });
+        bodyXml += buildParagraphXml(ids.nextPid(), {
+            paraPr: PARA_CENTER,
+            charPr: 6,
+            text: `${targetYear}년 전수장학생 변경 및 신규`,
+            vertsize: 1200,
+        });
+        bodyXml += buildParagraphXml(ids.nextPid(), { text: '' });
+        changeItems.forEach(({ change, rows }, changeIndex) => {
+            bodyXml += buildParagraphXml(ids.nextPid(), {
+                paraPr: PARA_LEFT,
+                charPr: 1,
+                text: `${changeIndex + 1}. ${buildChangeHeading(change.changeType)}`,
+            });
+            bodyXml +=
+                `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
+                '<hp:run charPrIDRef="0">' +
+                buildChangeTableXml(ids, changeIndex + 2, rows) +
+                '<hp:t> </hp:t>' +
+                '</hp:run>' +
+                buildLinesegXml({ horzsize: TOTAL_WIDTH }) +
+                '</hp:p>';
+            if (changeIndex < changeItems.length - 1) bodyXml += buildParagraphXml(ids.nextPid(), { text: '' });
+        });
+    }
+
+    const sectionXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n' + `<hs:sec ${HWPX_NS}>` + bodyXml + '</hs:sec>';
+
+    const previewText =
+        `${titleText}\r\n` +
+        `종목명 : ${heritageTitle}\r\n` +
+        `구성원 ${roster.members.length}명` +
+        (roster.members.length > 0 ? ` (${roster.members.map((m) => m.name).filter(Boolean).join(', ')})` : '') +
+        '\r\n' +
+        (changeItems.length > 0
+            ? `${targetYear}년 전수장학생 변경 및 신규 ${changeItems.length}건: ${changeItems
+                  .map((item) => item.change.name)
+                  .filter(Boolean)
+                  .join(', ')}`
+            : '') +
+        '\r\n';
+
+    return assembleHwpxBlob({ title: titleText, sectionXml, previewText });
+};
+
+// ===========================================================================
+// 다운로드 버튼 3종
+// ===========================================================================
+
+/** ① 실적·계획 — {year} 실적보고서(1부) + {year+1} 전수교육 계획서(2부) */
+export const downloadHwpxFile = async (lectures, options = {}) => {
     try {
-        const blob = await generateHwpxDocument(lectures, photosByLecture, options);
+        const blob = await generateHwpxDocument(lectures, options);
         if (!blob) return;
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `전수교육실적보고서_${format(new Date(), 'yyyyMMdd')}.hwpx`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        window.URL.revokeObjectURL(url);
+        const requestedYear = Number(options.year);
+        const year =
+            Number.isFinite(requestedYear) && requestedYear > 0
+                ? Math.trunc(requestedYear)
+                : getReportYear(lectures, new Date().getFullYear());
+        triggerDownload(blob, `전수교육실적보고서_계획서_${year}.hwpx`);
     } catch (error) {
         console.error('Error generating HWPX document:', error);
         alert('한글(HWPX) 문서 생성 중 오류가 발생했습니다.');
+    }
+};
+
+/** ② 전수·공연사진 — 모든 사진을 날짜순으로 통합한 보고서 */
+export const downloadPhotosHwpxFile = async (lectures, getPhotosForLecture, options = {}) => {
+    try {
+        const blob = await generatePhotosHwpxDocument(lectures, getPhotosForLecture, options);
+        if (!blob) {
+            alert('출력할 사진이 없습니다.\n일정에 사진을 추가하거나 설정의 전승사진에 사진을 넣어 주세요.');
+            return;
+        }
+        const requestedYear = Number(options.year);
+        const year =
+            Number.isFinite(requestedYear) && requestedYear > 0
+                ? Math.trunc(requestedYear)
+                : getReportYear(lectures, new Date().getFullYear());
+        triggerDownload(blob, `전수장학생_전수_및_공연사진_${year}.hwpx`);
+    } catch (error) {
+        console.error('Error generating HWPX photo document:', error);
+        alert('사진 한글(HWPX) 문서 생성 중 오류가 발생했습니다.');
+    }
+};
+
+/** ③ 명단·변경 — 보유자·전수장학생 명단 + 변경 및 신규 (이 기기의 명단만 사용) */
+export const downloadRosterHwpxFile = async (roster) => {
+    try {
+        const normalized = normalizeRoster(roster);
+        if (normalized.members.length === 0 && normalized.changes.length === 0) {
+            alert('입력된 명단이 없어 빈 양식으로 내려받습니다.\n설정의 「보유자·전수장학생 명단」에서 이름을 입력하면 채워집니다.');
+        }
+        const blob = generateRosterHwpxDocument(normalized);
+        triggerDownload(blob, `보유자_및_전수장학생_명단_${normalized.targetYear}.hwpx`);
+    } catch (error) {
+        console.error('Error generating HWPX roster document:', error);
+        alert('명단 한글(HWPX) 문서 생성 중 오류가 발생했습니다.');
     }
 };

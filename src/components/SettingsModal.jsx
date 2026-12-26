@@ -13,12 +13,36 @@ import {
     Loader2,
     AlertCircle,
     Check,
+    Plus,
+    Download,
+    Upload,
+    FileDown,
 } from 'lucide-react';
 import {
     DEFAULT_PART2_TITLE,
     DEFAULT_PART3_TITLE,
+    DEFAULT_PLAN_SCHEDULE,
+    DEFAULT_PLAN_TEXT,
     resolvePartTitles,
 } from '../utils/reportSettings';
+import {
+    CHANGE_TYPES,
+    MEMBER_ROLES,
+    createChange,
+    createMember,
+    defaultTargetYear,
+    exportRosterJson,
+    importRosterJson,
+} from '../utils/rosterStorage';
+import { downloadRosterHwpxFile } from '../utils/hwpxGenerator';
+import {
+    ROLE_GROUPS,
+    addMemberToGroup,
+    defaultRoleLists,
+    isInstructor,
+    moveMemberToGroup,
+    normalizeRoleLists,
+} from '../utils/studentRoles';
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
 import PhotoCropModal from './PhotoCropModal';
 import {
@@ -85,6 +109,10 @@ const asTypedFile = (file) => {
 const SettingsModal = ({
     settings,
     onChangeSettings,
+    roster,
+    onChangeRoster,
+    roleLists,
+    onChangeRoleLists,
     photos,
     processing,
     onAddFiles,
@@ -95,6 +123,132 @@ const SettingsModal = ({
 }) => {
     const fileInputRef = useRef(null);
     const titles = resolvePartTitles(settings);
+    const nextPlanYear = defaultTargetYear();
+
+    // 명단(이 기기 전용) — 구성원·변경 항목 편집, JSON 백업, 한글 출력
+    const rosterImportRef = useRef(null);
+    const [rosterBusy, setRosterBusy] = useState(false);
+    const [rosterNotice, setRosterNotice] = useState('');
+    const [rosterError, setRosterError] = useState('');
+    const patchRoster = (patch) => onChangeRoster({ ...roster, ...patch });
+    const updateMember = (id, patch) =>
+        patchRoster({ members: roster.members.map((m) => (m.id === id ? { ...m, ...patch } : m)) });
+    const addMember = () => patchRoster({ members: [...roster.members, createMember()] });
+    const removeMember = (id) => patchRoster({ members: roster.members.filter((m) => m.id !== id) });
+    const updateChange = (id, patch) =>
+        patchRoster({ changes: roster.changes.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
+    const addChange = () => patchRoster({ changes: [...roster.changes, createChange()] });
+    const removeChange = (id) => patchRoster({ changes: roster.changes.filter((c) => c.id !== id) });
+
+    const handleRosterExport = () => {
+        try {
+            exportRosterJson(roster);
+            setRosterError('');
+            setRosterNotice('명단 JSON 백업 파일을 저장했어요.');
+        } catch {
+            setRosterNotice('');
+            setRosterError('JSON 백업 파일을 만들지 못했어요.');
+        }
+    };
+
+    const handleRosterImport = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+            const imported = await importRosterJson(file);
+            onChangeRoster(imported);
+            setRosterError('');
+            setRosterNotice(`명단 백업을 불러왔어요. (구성원 ${imported.members.length}명, 변경·신규 ${imported.changes.length}건)`);
+        } catch (err) {
+            setRosterNotice('');
+            setRosterError((err && err.message) || '명단 백업 파일을 읽지 못했어요.');
+        }
+    };
+
+    const handleRosterHwpx = async () => {
+        if (rosterBusy) return;
+        setRosterBusy(true);
+        try {
+            await downloadRosterHwpxFile(roster);
+        } finally {
+            setRosterBusy(false);
+        }
+    };
+
+    // 회원 역할 구분(전수장학생·이수자·전수자) — PC는 끌어다 놓기, 휴대폰은 칩을 눌러 옮기기
+    const memberLists = normalizeRoleLists(roleLists);
+    const [dragOverRole, setDragOverRole] = useState(null);
+    const [moveTargetName, setMoveTargetName] = useState(null);
+    const [newMemberName, setNewMemberName] = useState('');
+    const [roleNotice, setRoleNotice] = useState('');
+    const dragMemberRef = useRef(null);
+
+    const handleMoveMember = (name, groupKey) => {
+        onChangeRoleLists(moveMemberToGroup(memberLists, name, groupKey));
+        setMoveTargetName(null);
+        setRoleNotice('');
+    };
+
+    const handleChipDragStart = (e, name) => {
+        dragMemberRef.current = name;
+        try {
+            e.dataTransfer.setData('text/plain', name);
+            e.dataTransfer.effectAllowed = 'move';
+        } catch {
+            // 일부 브라우저는 setData 를 막아 둘 수 있다 — dragMemberRef 로 이어 간다
+        }
+    };
+
+    const handleChipDragEnd = () => {
+        dragMemberRef.current = null;
+        setDragOverRole(null);
+    };
+
+    const handleRoleDragOver = (e, groupKey) => {
+        e.preventDefault();
+        try {
+            e.dataTransfer.dropEffect = 'move';
+        } catch {
+            // 무시
+        }
+        if (dragOverRole !== groupKey) setDragOverRole(groupKey);
+    };
+
+    const handleRoleDrop = (e, groupKey) => {
+        e.preventDefault();
+        let name = dragMemberRef.current || '';
+        try {
+            name = e.dataTransfer.getData('text/plain') || name;
+        } catch {
+            // 무시
+        }
+        dragMemberRef.current = null;
+        setDragOverRole(null);
+        if (name) handleMoveMember(name, groupKey);
+    };
+
+    const handleAddRoleMember = () => {
+        const name = newMemberName.trim();
+        if (!name) return;
+        if (isInstructor(name)) {
+            setRoleNotice('강사(한자이·김재락)는 회원 묶음으로 옮길 수 없어요.');
+            return;
+        }
+        if (ROLE_GROUPS.some(({ key }) => memberLists[key].includes(name))) {
+            setRoleNotice(`‘${name}’ 님은 이미 회원 묶음에 있어요. 칸을 끌거나 눌러서 옮겨 주세요.`);
+            return;
+        }
+        onChangeRoleLists(addMemberToGroup(memberLists, name, 'graduate'));
+        setNewMemberName('');
+        setRoleNotice(`‘${name}’ 님을 이수자에 추가했어요. 다른 칸으로 옮기려면 끌어다 놓거나 눌러 주세요.`);
+    };
+
+    const handleResetRoles = () => {
+        onChangeRoleLists(defaultRoleLists());
+        setMoveTargetName(null);
+        setRoleNotice('회원 역할 구분을 기본값으로 되돌렸어요.');
+    };
 
     // 전승사진 드래그 앤 드랍(PC) — 자식 요소를 오갈 때 깜빡이지 않도록 깊이를 센다
     const dragDepthRef = useRef(0);
@@ -418,6 +572,528 @@ const SettingsModal = ({
                         </p>
                     </section>
 
+                    {/* 내년도 전수교육 계획서 문구 */}
+                    <section data-plan-section>
+                        <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">
+                            내년도 전수교육 계획서 문구{' '}
+                            <span className="font-normal text-slate-400">· {nextPlanYear}년</span>
+                        </h4>
+                        <div className="space-y-3">
+                            <div>
+                                <label htmlFor="plan-schedule" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                    공통 일정
+                                </label>
+                                <input
+                                    id="plan-schedule"
+                                    data-plan-schedule
+                                    aria-label="공통 일정"
+                                    type="text"
+                                    value={settings.planScheduleText ?? DEFAULT_PLAN_SCHEDULE}
+                                    placeholder={DEFAULT_PLAN_SCHEDULE}
+                                    onChange={(e) => onChangeSettings({ planScheduleText: e.target.value })}
+                                    className="block w-full text-sm font-medium !py-2.5 !px-3"
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="plan-default-text" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                    월별 기본 문구
+                                </label>
+                                <textarea
+                                    id="plan-default-text"
+                                    data-plan-text
+                                    aria-label="월별 기본 문구"
+                                    rows={6}
+                                    value={settings.planDefaultText ?? DEFAULT_PLAN_TEXT}
+                                    placeholder={DEFAULT_PLAN_TEXT}
+                                    onChange={(e) => onChangeSettings({ planDefaultText: e.target.value })}
+                                    className="block w-full text-sm font-medium !py-2.5 !px-3 leading-relaxed"
+                                />
+                            </div>
+                        </div>
+                        <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+                            ‘공통 일정’은 기본 문구의 ‘교육일정 :’ 줄에 들어가고, 1월~12월 계획서 표에 그대로 인쇄됩니다.
+                            비워 두면 기본 문구로 나옵니다.
+                        </p>
+                    </section>
+
+                    {/* 보유자·전수장학생 명단 (이 기기 전용) */}
+                    <section data-roster-section>
+                        <div className="flex items-center justify-between mb-1 gap-2">
+                            <h4 className="text-xs font-bold text-slate-500 tracking-wide">
+                                보유자·전수장학생 명단{' '}
+                                <span className="font-normal text-slate-400">(이 기기 전용)</span>
+                            </h4>
+                            <span
+                                data-roster-count
+                                className="text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full"
+                            >
+                                {roster.members.length}명
+                            </span>
+                        </div>
+                        <p data-roster-privacy-notice className="text-[11px] leading-relaxed text-slate-500 mb-3">
+                            주민번호·계좌는 서버에 전송되지 않고 이 기기에만 저장됩니다.
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-2 mb-3">
+                            <div>
+                                <label htmlFor="roster-year" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                    대상 연도
+                                </label>
+                                <input
+                                    id="roster-year"
+                                    data-roster-year
+                                    aria-label="대상 연도"
+                                    type="number"
+                                    inputMode="numeric"
+                                    value={roster.targetYear ?? ''}
+                                    placeholder={String(nextPlanYear)}
+                                    onChange={(e) =>
+                                        patchRoster({ targetYear: e.target.value === '' ? '' : Number(e.target.value) })
+                                    }
+                                    className="block w-full text-sm font-medium !py-2 !px-3"
+                                />
+                            </div>
+                            <div>
+                                <label htmlFor="roster-heritage" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                                    종목명
+                                </label>
+                                <input
+                                    id="roster-heritage"
+                                    data-roster-heritage
+                                    aria-label="종목명"
+                                    type="text"
+                                    value={roster.heritageTitle}
+                                    placeholder="가 곡"
+                                    onChange={(e) => patchRoster({ heritageTitle: e.target.value })}
+                                    className="block w-full text-sm font-medium !py-2 !px-3"
+                                />
+                            </div>
+                        </div>
+
+                        {/* 구성원 */}
+                        <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-xs font-bold text-slate-600">구성원</span>
+                            <button
+                                type="button"
+                                data-roster-add-member
+                                onClick={addMember}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg transition-colors"
+                            >
+                                <Plus size={12} strokeWidth={2.2} /> 구성원 추가
+                            </button>
+                        </div>
+                        {roster.members.length === 0 ? (
+                            <p data-roster-members-empty className="text-[11px] text-slate-400 mb-2">
+                                아직 입력한 구성원이 없어요. ‘구성원 추가’를 눌러 이름을 넣어 주세요.
+                            </p>
+                        ) : (
+                            <div className="space-y-2 mb-2" data-roster-members>
+                                {roster.members.map((member) => (
+                                    <div
+                                        key={member.id}
+                                        data-roster-member
+                                        className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
+                                    >
+                                        <div className="flex items-center gap-1.5">
+                                            <select
+                                                aria-label="구분"
+                                                data-roster-role
+                                                value={member.role}
+                                                onChange={(e) => updateMember(member.id, { role: e.target.value })}
+                                                className="text-xs font-semibold !py-1.5 !px-2 w-[6.5rem] shrink-0"
+                                            >
+                                                {MEMBER_ROLES.map((role) => (
+                                                    <option key={role} value={role}>
+                                                        {role}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <input
+                                                type="text"
+                                                aria-label="성명"
+                                                data-roster-name
+                                                placeholder="성명"
+                                                value={member.name}
+                                                onChange={(e) => updateMember(member.id, { name: e.target.value })}
+                                                className="flex-1 min-w-0 text-xs font-semibold text-slate-800 !py-1.5 !px-2"
+                                            />
+                                            <button
+                                                type="button"
+                                                data-roster-remove
+                                                aria-label={`${member.name || '구성원'} 삭제`}
+                                                onClick={() => removeMember(member.id)}
+                                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
+                                            >
+                                                <Trash2 size={14} />
+                                            </button>
+                                        </div>
+                                        <input
+                                            type="text"
+                                            aria-label="주소"
+                                            data-roster-address
+                                            placeholder="주소"
+                                            value={member.address}
+                                            onChange={(e) => updateMember(member.id, { address: e.target.value })}
+                                            className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                        />
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <input
+                                                type="text"
+                                                aria-label="주민번호"
+                                                data-roster-rrn
+                                                placeholder="주민번호"
+                                                value={member.rrn}
+                                                onChange={(e) => updateMember(member.id, { rrn: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                            <input
+                                                type="text"
+                                                aria-label="통장번호"
+                                                data-roster-bank
+                                                placeholder="통장번호 (은행·계좌)"
+                                                value={member.bankAccount}
+                                                onChange={(e) => updateMember(member.id, { bankAccount: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                            <input
+                                                type="text"
+                                                aria-label="기예능"
+                                                data-roster-skill
+                                                placeholder="기예능 (예: 48개월)"
+                                                value={member.skill}
+                                                onChange={(e) => updateMember(member.id, { skill: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                            <input
+                                                type="text"
+                                                aria-label="직업"
+                                                data-roster-job
+                                                placeholder="직업"
+                                                value={member.job}
+                                                onChange={(e) => updateMember(member.id, { job: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* 변경 및 신규 */}
+                        <div className="flex items-center justify-between mb-1.5 mt-3">
+                            <span className="text-xs font-bold text-slate-600">변경 및 신규</span>
+                            <button
+                                type="button"
+                                data-roster-add-change
+                                onClick={addChange}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg transition-colors"
+                            >
+                                <Plus size={12} strokeWidth={2.2} /> 변경·신규 추가
+                            </button>
+                        </div>
+                        {roster.changes.length === 0 ? (
+                            <p data-roster-changes-empty className="text-[11px] text-slate-400 mb-2">
+                                신규·변경된 전수장학생이 있을 때만 추가하면 명단 아래에 인쇄됩니다.
+                            </p>
+                        ) : (
+                            <div className="space-y-2 mb-2" data-roster-changes>
+                                {roster.changes.map((change) => (
+                                    <div
+                                        key={change.id}
+                                        data-roster-change
+                                        className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
+                                    >
+                                        <div className="flex items-center gap-1.5">
+                                            <select
+                                                aria-label="변경 구분"
+                                                data-change-type
+                                                value={change.changeType}
+                                                onChange={(e) => updateChange(change.id, { changeType: e.target.value })}
+                                                className="text-xs font-semibold !py-1.5 !px-2 w-[5.2rem] shrink-0"
+                                            >
+                                                {CHANGE_TYPES.map((type) => (
+                                                    <option key={type} value={type}>
+                                                        {type}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <input
+                                                type="text"
+                                                aria-label="성명"
+                                                data-change-name
+                                                placeholder="성명"
+                                                value={change.name}
+                                                onChange={(e) => updateChange(change.id, { name: e.target.value })}
+                                                className="flex-1 min-w-0 text-xs font-semibold text-slate-800 !py-1.5 !px-2"
+                                            />
+                                            <button
+                                                type="button"
+                                                data-change-remove
+                                                aria-label={`${change.name || '변경 항목'} 삭제`}
+                                                onClick={() => removeChange(change.id)}
+                                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
+                                            >
+                                                <Trash2 size={14} />
+                                            </button>
+                                        </div>
+                                        <input
+                                            type="text"
+                                            aria-label="주소"
+                                            data-change-address
+                                            placeholder="주소"
+                                            value={change.address}
+                                            onChange={(e) => updateChange(change.id, { address: e.target.value })}
+                                            className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                        />
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <input
+                                                type="text"
+                                                aria-label="주민번호"
+                                                data-change-rrn
+                                                placeholder="주민번호"
+                                                value={change.rrn}
+                                                onChange={(e) => updateChange(change.id, { rrn: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                            <input
+                                                type="text"
+                                                aria-label="전화번호"
+                                                data-change-phone
+                                                placeholder="전화번호"
+                                                value={change.phone}
+                                                onChange={(e) => updateChange(change.id, { phone: e.target.value })}
+                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                            />
+                                        </div>
+                                        <input
+                                            type="text"
+                                            aria-label="계좌번호"
+                                            data-change-bank
+                                            placeholder="계좌번호"
+                                            value={change.bankAccount}
+                                            onChange={(e) => updateChange(change.id, { bankAccount: e.target.value })}
+                                            className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                        />
+                                        <input
+                                            type="text"
+                                            aria-label="변경사유"
+                                            data-change-reason
+                                            placeholder="변경사유 (예: 5년 전수장학생 기간 만료)"
+                                            value={change.reason}
+                                            onChange={(e) => updateChange(change.id, { reason: e.target.value })}
+                                            className="block w-full text-xs font-medium !py-1.5 !px-2"
+                                        />
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {rosterError && (
+                            <p
+                                role="alert"
+                                data-roster-error
+                                className="mt-2 flex items-start gap-1.5 rounded-xl border border-red-100 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-600"
+                            >
+                                <AlertCircle size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                <span>{rosterError}</span>
+                            </p>
+                        )}
+                        {rosterNotice && (
+                            <p
+                                role="status"
+                                data-roster-notice
+                                className="mt-2 flex items-start gap-1.5 rounded-xl border border-emerald-100 bg-emerald-50 px-2.5 py-2 text-[11px] font-medium text-emerald-700"
+                            >
+                                <Check size={13} strokeWidth={2.2} className="mt-px shrink-0" />
+                                <span>{rosterNotice}</span>
+                            </p>
+                        )}
+
+                        <div className="flex items-center gap-1.5 mt-3">
+                            <button
+                                type="button"
+                                data-roster-export
+                                onClick={handleRosterExport}
+                                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-600 py-2.5 transition-colors"
+                            >
+                                <Download size={13} strokeWidth={1.9} /> JSON 백업 저장
+                            </button>
+                            <button
+                                type="button"
+                                data-roster-import
+                                onClick={() => rosterImportRef.current?.click()}
+                                className="flex-1 flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-600 py-2.5 transition-colors"
+                            >
+                                <Upload size={13} strokeWidth={1.9} /> JSON 백업 불러오기
+                            </button>
+                            <input
+                                ref={rosterImportRef}
+                                type="file"
+                                accept=".json,application/json"
+                                data-roster-import-input
+                                className="hidden"
+                                onChange={handleRosterImport}
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            data-roster-hwpx
+                            onClick={handleRosterHwpx}
+                            disabled={rosterBusy}
+                            className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold py-2.5 transition-colors active:scale-[0.99] disabled:opacity-60 shadow-lg shadow-amber-600/20"
+                        >
+                            <FileDown size={15} strokeWidth={1.9} />
+                            {rosterBusy ? '생성 중...' : '명단 한글 출력'}
+                        </button>
+                        <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                            명단은 이 브라우저에만 저장됩니다. 다른 기기로 옮길 때는 ‘JSON 백업 저장’으로 파일을 받아
+                            그 기기에서 ‘JSON 백업 불러오기’로 열어 주세요.
+                        </p>
+                    </section>
+
+                    {/* 회원 역할 구분 — PC: 끌어다 놓기 / 휴대폰: 칩을 눌러 이동 */}
+                    <section data-roles-section>
+                        <div className="flex items-center justify-between mb-1 gap-2">
+                            <h4 className="text-xs font-bold text-slate-500 tracking-wide">
+                                회원 역할 구분 <span className="font-normal text-slate-400">(이 기기 전용)</span>
+                            </h4>
+                            <button
+                                type="button"
+                                data-roles-reset
+                                onClick={handleResetRoles}
+                                className="text-[11px] font-bold text-slate-500 bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition-colors"
+                            >
+                                기본값으로
+                            </button>
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-slate-400 mb-3">
+                            PC에서는 이름을 다른 칸으로 끌어다 놓고, 휴대폰에서는 이름을 눌러 옮길 칸을 고르세요.
+                            바꾼 구분은 일정 참석자와 사진 캡션에 바로 반영됩니다.
+                        </p>
+                        <div className="space-y-2.5">
+                            {ROLE_GROUPS.map((group) => {
+                                const names = memberLists[group.key] || [];
+                                const isOver = dragOverRole === group.key;
+                                return (
+                                    <div
+                                        key={group.key}
+                                        data-role-group={group.key}
+                                        onDragOver={(e) => handleRoleDragOver(e, group.key)}
+                                        onDragLeave={() =>
+                                            setDragOverRole((prev) => (prev === group.key ? null : prev))
+                                        }
+                                        onDrop={(e) => handleRoleDrop(e, group.key)}
+                                        className={`rounded-2xl border p-2.5 transition-colors ${
+                                            isOver ? 'border-amber-400 bg-amber-50' : 'border-slate-200 bg-slate-50/70'
+                                        }`}
+                                    >
+                                        <div className="flex items-center justify-between mb-1.5">
+                                            <span className="text-xs font-bold text-slate-600">{group.label}</span>
+                                            <span className="text-[10px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
+                                                {names.length}명
+                                            </span>
+                                        </div>
+                                        {names.length === 0 ? (
+                                            <p className="text-[11px] text-slate-400">
+                                                아직 없어요. 다른 칸의 이름을 끌어다 놓거나 눌러서 옮겨 주세요.
+                                            </p>
+                                        ) : (
+                                            <div className="flex flex-wrap gap-1.5">
+                                                {names.map((name) => (
+                                                    <button
+                                                        key={name}
+                                                        type="button"
+                                                        data-role-chip={name}
+                                                        draggable
+                                                        onClick={() =>
+                                                            setMoveTargetName((prev) => (prev === name ? null : name))
+                                                        }
+                                                        onDragStart={(e) => handleChipDragStart(e, name)}
+                                                        onDragEnd={handleChipDragEnd}
+                                                        className={`cursor-grab active:cursor-grabbing select-none rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                                            moveTargetName === name
+                                                                ? 'border-amber-400 bg-amber-100 text-amber-800'
+                                                                : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50'
+                                                        }`}
+                                                        title="눌러서 옮기거나 끌어다 다른 칸에 놓으세요"
+                                                    >
+                                                        {name}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        {moveTargetName && (
+                            <div
+                                data-role-move-panel
+                                className="mt-2.5 rounded-2xl border border-amber-200 bg-amber-50/70 p-2.5"
+                            >
+                                <p className="text-[11px] font-semibold text-amber-800 mb-1.5">
+                                    ‘{moveTargetName}’ 님을 어디로 옮길까요?
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {ROLE_GROUPS.map((group) => {
+                                        const isCurrent = (memberLists[group.key] || []).includes(moveTargetName);
+                                        return (
+                                            <button
+                                                key={group.key}
+                                                type="button"
+                                                data-role-move-to={group.key}
+                                                disabled={isCurrent}
+                                                onClick={() => handleMoveMember(moveTargetName, group.key)}
+                                                className="rounded-xl bg-white border border-amber-200 px-2.5 py-1.5 text-xs font-bold text-amber-700 hover:bg-amber-100 disabled:opacity-40 disabled:cursor-default transition-colors"
+                                            >
+                                                {group.label}
+                                                {isCurrent ? ' (지금)' : ''}
+                                            </button>
+                                        );
+                                    })}
+                                    <button
+                                        type="button"
+                                        onClick={() => setMoveTargetName(null)}
+                                        className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-white"
+                                    >
+                                        취소
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="mt-2.5 flex items-center gap-1.5">
+                            <input
+                                type="text"
+                                data-roles-new-input
+                                aria-label="새 회원 이름"
+                                placeholder="새 회원 이름 (이수자로 추가)"
+                                value={newMemberName}
+                                onChange={(e) => setNewMemberName(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key !== 'Enter') return;
+                                    e.preventDefault();
+                                    if (!e.nativeEvent.isComposing) handleAddRoleMember();
+                                }}
+                                className="flex-1 min-w-0 text-xs font-medium !py-2 !px-2.5"
+                            />
+                            <button
+                                type="button"
+                                data-roles-add
+                                onClick={handleAddRoleMember}
+                                className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-slate-900 text-white text-xs font-bold px-3 py-2 hover:bg-slate-800 transition-colors"
+                            >
+                                <Plus size={12} strokeWidth={2.2} /> 추가
+                            </button>
+                        </div>
+                        {roleNotice && (
+                            <p data-roles-notice className="mt-2 text-[11px] font-medium text-slate-500">
+                                {roleNotice}
+                            </p>
+                        )}
+                    </section>
+
                     {/* 전승사진 — PC에서는 사진 파일을 이 영역에 끌어다 놓아도 추가된다 */}
                     <section
                         data-heritage-section
@@ -458,8 +1134,8 @@ const SettingsModal = ({
                             </div>
                         </div>
                         <p className="text-[11px] leading-relaxed text-slate-400 mb-3">
-                            사진을 넣으면 촬영날짜 순으로 월별 정리해 1부 일정표와 2부 ‘{titles.part2Title}’ 뒤에 3부 ‘{titles.part3Title}’ 페이지로
-                            붙습니다. 한 쪽에 사진 2장, 글꼴과 위계는 2부와 같습니다.
+                            사진을 넣으면 촬영날짜 순으로 월별 정리해 목록의 ‘사진 통합’ 한글 출력에 강의 사진과 함께 날짜순으로
+                            실립니다. 한 쪽에 사진 2장, 글꼴과 위계는 같습니다.
                         </p>
 
                         <input

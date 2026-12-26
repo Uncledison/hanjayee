@@ -4,12 +4,13 @@ import { ko } from 'date-fns/locale';
 import { FileDown, MapPin, Users, Clock, Pen, Trash2, ArrowUp, Camera } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import { downloadWordFile } from '../utils/wordGenerator';
-import { downloadHwpxFile } from '../utils/hwpxGenerator';
+import { downloadHwpxFile, downloadPhotosHwpxFile, downloadRosterHwpxFile } from '../utils/hwpxGenerator';
 
-const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
+const ListView = ({ onEdit, reportSettings, heritagePhotos = [], roster, roleLists }) => {
     const { lectures, deleteLecture, getPhotosForLecture } = useLecture();
     const [showScrollTop, setShowScrollTop] = useState(false);
-    const [exportingHwpx, setExportingHwpx] = useState(false);
+    // null | 'report' | 'photos' | 'roster' — 버튼별 생성 중 표시
+    const [exporting, setExporting] = useState(null);
 
     useEffect(() => {
         const onScroll = () => {
@@ -36,18 +37,29 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
 
     const getCategory = (l) => l.category || '교육';
 
-    const handleHwpxDownload = async () => {
-        if (exportingHwpx) return;
-        setExportingHwpx(true);
+    // 한글 출력 3종
+    //   ① 실적·계획 — 실적보고서 + 내년도 전수교육 계획서
+    //   ② 사진 통합 — 모든 강의 사진(과 전승사진)을 날짜순으로 한 보고서로
+    //   ③ 명단·변경 — 이 기기에 저장된 보유자·전수장학생 명단 + 변경 및 신규
+    const runExport = async (kind, task) => {
+        if (exporting) return;
+        setExporting(kind);
         try {
-            await downloadHwpxFile(lectures, getPhotosForLecture, {
-                reportSettings,
-                heritagePhotos,
-            });
+            await task();
         } finally {
-            setExportingHwpx(false);
+            setExporting(null);
         }
     };
+
+    const handleReportHwpxDownload = () =>
+        runExport('report', () => downloadHwpxFile(lectures, { reportSettings, roster }));
+
+    const handlePhotosHwpxDownload = () =>
+        runExport('photos', () =>
+            downloadPhotosHwpxFile(lectures, getPhotosForLecture, { heritagePhotos, roster, roleLists })
+        );
+
+    const handleRosterHwpxDownload = () => runExport('roster', () => downloadRosterHwpxFile(roster));
 
     const handleDelete = (id) => {
         if (window.confirm('정말 이 강의를 삭제하시겠습니까?')) {
@@ -66,21 +78,46 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
 
     return (
         <div className="pb-24 px-1 animate-fade-in relative min-h-full">
-            <div className="flex justify-between items-center px-4 mb-2 mt-2">
-                <span className="text-sm text-slate-500 font-medium">총 {lectures.length}건</span>
-                <div className="flex items-center gap-2">
-                    <button
-                        onClick={handleHwpxDownload}
-                        disabled={exportingHwpx}
-                        className="text-sm bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-sky-600/20 font-medium disabled:opacity-60"
-                    >
-                        <FileDown size={14} /> {exportingHwpx ? '생성 중...' : '한글 출력'}
-                    </button>
+            <div className="px-4 mb-2 mt-2 space-y-2">
+                <div className="flex justify-between items-center">
+                    <span className="text-sm text-slate-500 font-medium">총 {lectures.length}건</span>
                     <button
                         onClick={() => downloadWordFile(lectures)}
                         className="text-sm bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-xl flex items-center gap-1.5 transition-colors shadow-lg shadow-green-600/20 font-medium"
                     >
                         <FileDown size={14} /> 워드 출력
+                    </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="한글 출력 3종">
+                    <button
+                        type="button"
+                        onClick={handleReportHwpxDownload}
+                        disabled={!!exporting}
+                        title="실적보고서 + 내년도 전수교육 계획서"
+                        aria-label="한글 출력: 실적보고서와 내년도 계획서"
+                        className="text-[13px] bg-sky-600 hover:bg-sky-700 text-white px-2 py-2 rounded-xl flex items-center justify-center gap-1 whitespace-nowrap transition-colors shadow-md shadow-sky-600/20 font-semibold disabled:opacity-60"
+                    >
+                        <FileDown size={14} className="shrink-0" /> {exporting === 'report' ? '생성 중...' : '실적·계획'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handlePhotosHwpxDownload}
+                        disabled={!!exporting}
+                        title="전수장학생 전수 및 공연사진 (날짜순 통합)"
+                        aria-label="한글 출력: 전수 및 공연사진 통합"
+                        className="text-[13px] bg-violet-600 hover:bg-violet-700 text-white px-2 py-2 rounded-xl flex items-center justify-center gap-1 whitespace-nowrap transition-colors shadow-md shadow-violet-600/20 font-semibold disabled:opacity-60"
+                    >
+                        <FileDown size={14} className="shrink-0" /> {exporting === 'photos' ? '생성 중...' : '사진 통합'}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handleRosterHwpxDownload}
+                        disabled={!!exporting}
+                        title="보유자·전수장학생 명단 + 변경 및 신규 (이 기기 전용)"
+                        aria-label="한글 출력: 보유자·전수장학생 명단과 변경사유"
+                        className="text-[13px] bg-amber-600 hover:bg-amber-700 text-white px-2 py-2 rounded-xl flex items-center justify-center gap-1 whitespace-nowrap transition-colors shadow-md shadow-amber-600/20 font-semibold disabled:opacity-60"
+                    >
+                        <FileDown size={14} className="shrink-0" /> {exporting === 'roster' ? '생성 중...' : '명단·변경'}
                     </button>
                 </div>
             </div>
