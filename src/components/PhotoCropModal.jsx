@@ -24,7 +24,7 @@ const RATIOS = [
     { key: 'original', label: '원본', value: null },
 ];
 
-const PhotoCropModal = ({ photo, onApply, onClose }) => {
+const PhotoCropModal = ({ photo, subtitle = '', onApply, onClose }) => {
     const sourceUrl = photo.originalUrl || photo.previewUrl;
     const wrapRef = useRef(null);
     const imgRef = useRef(null);
@@ -57,8 +57,10 @@ const PhotoCropModal = ({ photo, onApply, onClose }) => {
             setView({ zoom: 1, centerX: width / 2, centerY: height / 2 });
         };
         img.onerror = () => {
-            if (!cancelled) setLoadError('사진을 불러오지 못했어요.');
+            if (!cancelled) setLoadError('사진을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
         };
+        // 원격(http/https) 주소를 그대로 받았을 때도 캔버스가 오염되지 않도록 CORS 요청으로 읽는다
+        if (/^https?:/i.test(String(sourceUrl || ''))) img.crossOrigin = 'anonymous';
         img.src = sourceUrl;
         return () => {
             cancelled = true;
@@ -80,13 +82,16 @@ const PhotoCropModal = ({ photo, onApply, onClose }) => {
         return () => observer.disconnect();
     }, []);
 
-    // Escape → 크랍 모달만 닫는다 (설정 모달 쪽은 cropPhotoId 가 있을 때 Escape 를 무시)
+    // Escape → 크랍 모달만 닫는다. 캡처 단계에서 멈춰 아래 모달·폼(일정 수정 등)은 그대로 둔다.
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+            onClose();
         };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
     }, [onClose]);
 
     const aspect = useMemo(() => {
@@ -231,9 +236,17 @@ const PhotoCropModal = ({ photo, onApply, onClose }) => {
             >
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0 border-b border-slate-100">
-                    <div className="flex items-center gap-2">
-                        <Crop size={17} className="text-indigo-500" strokeWidth={1.8} />
-                        <h3 className="text-base font-bold text-slate-800">사진 크랍</h3>
+                    <div className="flex items-center gap-2 min-w-0">
+                        <Crop size={17} className="text-indigo-500 shrink-0" strokeWidth={1.8} />
+                        <h3 className="text-base font-bold text-slate-800 shrink-0">사진 크랍</h3>
+                        {subtitle && (
+                            <span
+                                data-crop-subtitle
+                                className="truncate text-[11px] font-medium text-slate-400"
+                            >
+                                {subtitle}
+                            </span>
+                        )}
                     </div>
                     <button
                         type="button"

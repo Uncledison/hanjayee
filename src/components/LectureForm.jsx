@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from 'react';
-import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw } from 'lucide-react';
+import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw, Crop, Loader2, AlertCircle } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import { compressImage } from '../utils/imageCompress';
+import { fetchPhotoBlob } from '../utils/photoStorage';
+import PhotoCropModal from './PhotoCropModal';
 import {
     INSTRUCTORS,
     DEFAULT_INSTRUCTOR_NAMES,
@@ -46,6 +48,32 @@ const registerInputRef = (mapRef, key) => (el) => {
     if (el) mapRef.current.set(key, el);
     else mapRef.current.delete(key);
 };
+
+// 예전 미리보기·원본 objectURL 정리 (화면 전환 직후 바로 끊지 않도록 잠깐 뒤에)
+const revokeLater = (url, delay = 1500) => {
+    if (!url) return;
+    window.setTimeout(() => URL.revokeObjectURL(url), delay);
+};
+
+// 사진 타일 아래 작은 [크랍] 버튼 — 얇은 선 아이콘 + 라벨 (390px 모바일에서도 한 손으로 누르기 좋게)
+const CropButton = ({ label, kind, targetKey, onClick, busy = false, disabled = false }) => (
+    <button
+        type="button"
+        data-crop-open={kind}
+        data-crop-key={String(targetKey)}
+        aria-label={`${label} 사진 크랍`}
+        onClick={onClick}
+        disabled={disabled || busy}
+        className="mt-1 w-full h-7 inline-flex items-center justify-center gap-0.5 rounded-lg bg-white border border-slate-200 text-slate-500 text-[10px] font-semibold leading-3 hover:border-indigo-300 hover:text-indigo-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-200 active:scale-95 transition-all disabled:opacity-50"
+    >
+        {busy ? (
+            <Loader2 size={10} className="animate-spin" />
+        ) : (
+            <Crop size={10} strokeWidth={1.9} />
+        )}
+        크랍
+    </button>
+);
 
 const buildInitialForm = (existingLecture, selectedDate) => {
     if (existingLecture) {
@@ -92,6 +120,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
         deleteLecture,
         getPhotosForLecture,
         addLecturePhotos,
+        replaceLecturePhoto,
         removeLecturePhoto,
         photosAvailable,
         photosLoading,
@@ -112,9 +141,23 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
     const [captureMode, setCaptureMode] = useState(readCaptureMode);
     const existingPhotos = existingLecture ? getPhotosForLecture(existingLecture.id) : [];
     const [removedIds, setRemovedIds] = useState(() => new Set());
-    const [pendingPhotos, setPendingPhotos] = useState([]); // { key, blob, previewUrl, attendeeName }
+    const [pendingPhotos, setPendingPhotos] = useState([]); // { key, blob, previewUrl, originalUrl?, attendeeName }
     const [compressingCount, setCompressingCount] = useState(0);
     const [saving, setSaving] = useState(false);
+
+    // --- 사진 크랍 상태 ---------------------------------------------------------
+    // cropTarget: { kind: 'pending', key, sourceUrl, subtitle } | { kind: 'existing', id, sourceUrl, subtitle } | null
+    const [cropTarget, setCropTarget] = useState(null);
+    const [cropPreparingId, setCropPreparingId] = useState(null); // 저장된 사진을 크랍용으로 내려받는 중인 photo.id
+    const [cropError, setCropError] = useState('');
+    // 저장된 사진에 적용한 크랍(저장할 때 교체 업로드할 수정본) — { [photoId]: { blob, previewUrl, width, height, crop } }
+    const [stagedReplacements, setStagedReplacements] = useState({});
+    const stagedRef = useRef({});
+    useEffect(() => {
+        stagedRef.current = stagedReplacements;
+    }, [stagedReplacements]);
+    // 저장된 사진의 원본(자르기 전) Blob URL 캐시 — 같은 폼 세션에서 다시 크랍해도 원본에서 시작한다
+    const existingSourceRef = useRef(new Map());
 
     // 사람(또는 단체)마다 전용 숨김 input 1쌍 — 어느 줄을 누르든 100% 그 사람에게만 저장된다.
     const cameraInputRefs = useRef(new Map());
@@ -129,7 +172,15 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
     }, [pendingPhotos]);
     // 화면을 닫을 때 남아 있는 미리보기 URL 정리
     useEffect(() => () => {
-        pendingRef.current.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+        pendingRef.current.forEach((p) => {
+            if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+            if (p.originalUrl && p.originalUrl !== p.previewUrl) URL.revokeObjectURL(p.originalUrl);
+        });
+        Object.values(stagedRef.current).forEach((s) => {
+            if (s.previewUrl) URL.revokeObjectURL(s.previewUrl);
+        });
+        existingSourceRef.current.forEach((url) => URL.revokeObjectURL(url));
+        existingSourceRef.current.clear();
     }, []);
 
     const people = [
@@ -177,7 +228,13 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
         if (formData.attendees.includes(name)) {
             const drop = pendingPhotos.filter((p) => p.attendeeName === name);
             if (drop.length > 0) {
-                drop.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+                drop.forEach((p) => {
+                    URL.revokeObjectURL(p.previewUrl);
+                    if (p.originalUrl && p.originalUrl !== p.previewUrl) URL.revokeObjectURL(p.originalUrl);
+                });
+                if (cropTarget?.kind === 'pending' && drop.some((p) => p.key === cropTarget.key)) {
+                    setCropTarget(null);
+                }
                 setPendingPhotos((prev) => prev.filter((p) => p.attendeeName !== name));
             }
         }
@@ -272,20 +329,123 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
     };
 
     const removePendingPhoto = (key) => {
-        setPendingPhotos((prev) => {
-            const target = prev.find((p) => p.key === key);
-            if (target) URL.revokeObjectURL(target.previewUrl);
-            return prev.filter((p) => p.key !== key);
-        });
+        const target = pendingPhotos.find((p) => p.key === key);
+        if (target) {
+            URL.revokeObjectURL(target.previewUrl);
+            if (target.originalUrl && target.originalUrl !== target.previewUrl) URL.revokeObjectURL(target.originalUrl);
+        }
+        if (cropTarget?.kind === 'pending' && cropTarget.key === key) setCropTarget(null);
+        setPendingPhotos((prev) => prev.filter((p) => p.key !== key));
     };
 
     const toggleExistingRemoval = (id) => {
+        const markingRemoved = !removedIds.has(id);
         setRemovedIds((prev) => {
             const next = new Set(prev);
             if (next.has(id)) next.delete(id);
             else next.add(id);
             return next;
         });
+        // 삭제 예정으로 바꾸면 그 사진에 해 둔 크랍(수정본)은 버린다 → 취소해도 원래 사진이 그대로 보인다
+        if (markingRemoved) {
+            const staged = stagedReplacements[id];
+            if (staged) {
+                setStagedReplacements((prev) => {
+                    const next = { ...prev };
+                    delete next[id];
+                    return next;
+                });
+                revokeLater(staged.previewUrl);
+            }
+        }
+    };
+
+    // ---- 사진 크랍 (저장 대기 사진·이미 저장된 사진 모두) ---------------------------
+    const openPendingCrop = (photo) => {
+        setCropError('');
+        setCropTarget({
+            kind: 'pending',
+            key: photo.key,
+            // 처음 자를 때의 원본(originalUrl)에서 시작 — 다시 크랍해도 자른 본을 또 자르지 않는다
+            sourceUrl: photo.originalUrl || photo.previewUrl,
+            subtitle: photo.attendeeName || GROUP_LABEL,
+        });
+    };
+
+    const openExistingCrop = async (photo) => {
+        if (cropPreparingId) return;
+        setCropError('');
+        const cached = existingSourceRef.current.get(photo.id);
+        if (cached) {
+            setCropTarget({
+                kind: 'existing',
+                id: photo.id,
+                sourceUrl: cached,
+                subtitle: photo.attendee_name || GROUP_LABEL,
+            });
+            return;
+        }
+        setCropPreparingId(photo.id);
+        try {
+            // 공개 URL → Blob → objectURL: 캔버스 크랍·얼굴 자동 맞추기가 CORS 제한 없이 동작하게 한다
+            const blob = await fetchPhotoBlob(photo.photo_url);
+            const objectUrl = URL.createObjectURL(blob);
+            existingSourceRef.current.set(photo.id, objectUrl);
+            setCropTarget({
+                kind: 'existing',
+                id: photo.id,
+                sourceUrl: objectUrl,
+                subtitle: photo.attendee_name || GROUP_LABEL,
+            });
+        } catch (err) {
+            console.warn('저장된 사진을 크랍용으로 불러오지 못했습니다:', err);
+            setCropError('저장된 사진을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+        } finally {
+            setCropPreparingId(null);
+        }
+    };
+
+    // 크랍 [적용] — 저장 대기 사진은 blob·미리보기를 바로 바꾸고,
+    // 저장된 사진은 '수정됨' 교체본으로 올려 두었다가 [수정 완료] 때 새 경로로 업로드한다.
+    const handleCropApply = (result) => {
+        const target = cropTarget;
+        if (!target) return;
+        if (target.kind === 'pending') {
+            const prevPhoto = pendingPhotos.find((p) => p.key === target.key);
+            if (!prevPhoto) return;
+            // 처음 자를 때의 원본(자르기 전) 주소를 남긴다 → 다시 크랍해도 항상 원본에서 시작
+            const originalUrl = prevPhoto.originalUrl || prevPhoto.previewUrl;
+            const staleUrl = prevPhoto.previewUrl !== originalUrl ? prevPhoto.previewUrl : null;
+            setPendingPhotos((prev) =>
+                prev.map((p) =>
+                    p.key === target.key
+                        ? {
+                            ...p,
+                            blob: result.blob,
+                            previewUrl: result.previewUrl,
+                            originalUrl,
+                            width: result.width,
+                            height: result.height,
+                            crop: result.crop,
+                        }
+                        : p
+                )
+            );
+            revokeLater(staleUrl);
+        } else if (target.kind === 'existing') {
+            const prevStaged = stagedReplacements[target.id];
+            setStagedReplacements((prev) => ({
+                ...prev,
+                [target.id]: {
+                    blob: result.blob,
+                    previewUrl: result.previewUrl,
+                    width: result.width,
+                    height: result.height,
+                    crop: result.crop,
+                },
+            }));
+            revokeLater(prevStaged?.previewUrl);
+        }
     };
 
     const handleSubmit = async (e) => {
@@ -323,7 +483,17 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
             for (const photo of removedPhotos) {
                 await removeLecturePhoto(photo);
             }
-            // 2) 새 사진 업로드
+            // 2) 저장된 사진에 적용한 크랍(수정본) 교체 업로드 — 새 경로 + 행 갱신 + 옛 파일 삭제
+            const replaceTargets = activeExistingPhotos.filter((p) => stagedReplacements[p.id]);
+            let replaceFailed = 0;
+            for (const photo of replaceTargets) {
+                const row = await replaceLecturePhoto(photo, stagedReplacements[photo.id].blob);
+                if (!row) replaceFailed += 1;
+            }
+            if (replaceFailed > 0) {
+                alert(`자른 사진 ${replaceFailed}장은 저장하지 못했습니다. 기존 사진은 그대로 남아 있습니다.`);
+            }
+            // 3) 새 사진 업로드
             const failedCount = await uploadPendingPhotos(lectureId);
             if (failedCount > 0) {
                 alert(`사진 ${pendingPhotos.length - failedCount}장은 저장했고, ${failedCount}장은 업로드하지 못했습니다.`);
@@ -755,36 +925,60 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                                     </div>
 
                                                     {hasAnyPhoto && (
-                                                        <div className="flex flex-wrap gap-1.5 mt-2">
-                                                            {cardActive.map((photo) => (
-                                                                <div
-                                                                    key={photo.id}
-                                                                    data-existing-photo={photo.id}
-                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200"
-                                                                >
-                                                                    <img
-                                                                        src={photo.photo_url}
-                                                                        alt={photo.attendee_name || GROUP_LABEL}
-                                                                        className="w-full h-full object-cover"
-                                                                        loading="lazy"
-                                                                    />
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label="사진 삭제"
-                                                                        onClick={() => toggleExistingRemoval(photo.id)}
-                                                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                        <div className="flex flex-wrap gap-x-1.5 gap-y-1.5 mt-2">
+                                                            {cardActive.map((photo) => {
+                                                                const staged = stagedReplacements[photo.id];
+                                                                const preparing = cropPreparingId === photo.id;
+                                                                const photoLabel = photo.attendee_name || GROUP_LABEL;
+                                                                return (
+                                                                    <div
+                                                                        key={photo.id}
+                                                                        data-existing-photo={photo.id}
+                                                                        data-cropped-staged={staged ? 'true' : undefined}
+                                                                        className="w-12"
                                                                     >
-                                                                        <X size={10} />
-                                                                    </button>
-                                                                </div>
-                                                            ))}
+                                                                        <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-200">
+                                                                            <img
+                                                                                src={staged ? staged.previewUrl : photo.photo_url}
+                                                                                alt={photoLabel}
+                                                                                className="w-full h-full object-cover"
+                                                                                loading="lazy"
+                                                                            />
+                                                                            <button
+                                                                                type="button"
+                                                                                aria-label="사진 삭제"
+                                                                                onClick={() => toggleExistingRemoval(photo.id)}
+                                                                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                                            >
+                                                                                <X size={10} />
+                                                                            </button>
+                                                                            {staged && (
+                                                                                <span
+                                                                                    data-cropped-badge
+                                                                                    className="absolute inset-x-0 bottom-0 bg-indigo-500/90 text-white text-[8px] leading-3 text-center py-0.5"
+                                                                                >
+                                                                                    수정됨
+                                                                                </span>
+                                                                            )}
+                                                                        </div>
+                                                                        <CropButton
+                                                                            label={photoLabel}
+                                                                            kind="existing"
+                                                                            targetKey={photo.id}
+                                                                            busy={preparing}
+                                                                            disabled={!!cropPreparingId && !preparing}
+                                                                            onClick={() => openExistingCrop(photo)}
+                                                                        />
+                                                                    </div>
+                                                                );
+                                                            })}
 
                                                             {cardRemoved.map((photo) => (
                                                                 <div
                                                                     key={photo.id}
                                                                     data-existing-photo={photo.id}
                                                                     data-removed="true"
-                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200 opacity-40"
+                                                                    className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-200 opacity-40"
                                                                 >
                                                                     <img src={photo.photo_url} alt="" className="w-full h-full object-cover" />
                                                                     <span className="absolute inset-x-0 bottom-0 bg-black/55 text-white text-[8px] text-center leading-3 py-0.5">
@@ -801,36 +995,59 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                                                 </div>
                                                             ))}
 
-                                                            {cardPending.map((photo) => (
-                                                                <div
-                                                                    key={photo.key}
-                                                                    data-pending-attendee={photo.attendeeName ?? GROUP_LABEL}
-                                                                    className="relative w-11 h-11 rounded-lg overflow-hidden bg-slate-200 ring-2 ring-indigo-300"
-                                                                >
-                                                                    <img
-                                                                        src={photo.previewUrl}
-                                                                        alt={photo.attendeeName || GROUP_LABEL}
-                                                                        className="w-full h-full object-cover"
-                                                                    />
-                                                                    <span className="absolute inset-x-0 bottom-0 bg-indigo-600/85 text-white text-[8px] text-center leading-3 py-0.5">
-                                                                        저장 대기
-                                                                    </span>
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label="추가한 사진 빼기"
-                                                                        onClick={() => removePendingPhoto(photo.key)}
-                                                                        className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                            {cardPending.map((photo) => {
+                                                                const pendingLabel = photo.attendeeName || GROUP_LABEL;
+                                                                return (
+                                                                    <div
+                                                                        key={photo.key}
+                                                                        data-pending-attendee={pendingLabel}
+                                                                        data-cropped={photo.originalUrl ? 'true' : undefined}
+                                                                        className="w-12"
                                                                     >
-                                                                        <X size={10} />
-                                                                    </button>
-                                                                </div>
-                                                            ))}
+                                                                        <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-200 ring-2 ring-indigo-300">
+                                                                            <img
+                                                                                src={photo.previewUrl}
+                                                                                alt={pendingLabel}
+                                                                                className="w-full h-full object-cover"
+                                                                            />
+                                                                            <span className="absolute inset-x-0 bottom-0 bg-indigo-600/85 text-white text-[8px] text-center leading-3 py-0.5">
+                                                                                저장 대기
+                                                                            </span>
+                                                                            <button
+                                                                                type="button"
+                                                                                aria-label="추가한 사진 빼기"
+                                                                                onClick={() => removePendingPhoto(photo.key)}
+                                                                                className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-rose-600 transition-colors"
+                                                                            >
+                                                                                <X size={10} />
+                                                                            </button>
+                                                                        </div>
+                                                                        <CropButton
+                                                                            label={pendingLabel}
+                                                                            kind="pending"
+                                                                            targetKey={photo.key}
+                                                                            onClick={() => openPendingCrop(photo)}
+                                                                        />
+                                                                    </div>
+                                                                );
+                                                            })}
                                                         </div>
                                                     )}
                                                 </div>
                                             );
                                         })}
                                     </div>
+
+                                    {cropError && (
+                                        <p
+                                            role="alert"
+                                            data-crop-error
+                                            className="flex items-start gap-1.5 text-[11px] font-medium text-rose-500 bg-rose-50 border border-rose-100 rounded-xl px-2.5 py-2"
+                                        >
+                                            <AlertCircle size={13} className="shrink-0 mt-px" />
+                                            <span>{cropError}</span>
+                                        </p>
+                                    )}
 
                                     {compressingCount > 0 && (
                                         <p className="text-[11px] font-medium text-indigo-500">
@@ -840,6 +1057,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
 
                                     <p className="text-[10px] leading-relaxed text-slate-400">
                                         사람마다 자기 줄의 [촬영]·[앨범] 버튼에만 사진이 붙습니다. 사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
+                                        사진 아래 <span className="font-semibold text-slate-500">크랍</span>으로 비율·확대·얼굴 자동 맞추기를 할 수 있어요.
                                     </p>
 
                                     {/* 대상별 전용 숨김 input — 어느 버튼을 눌러도 이 사람에게만 저장된다 */}
@@ -921,6 +1139,16 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                     </div>
                 </div>
             </div>
+
+            {/* 사진 크랍 모달 — 저장 대기 사진·이미 저장된 사진 모두 여기서 자른다 */}
+            {cropTarget && (
+                <PhotoCropModal
+                    photo={{ originalUrl: cropTarget.sourceUrl, id: cropTarget.key ?? cropTarget.id }}
+                    subtitle={cropTarget.subtitle}
+                    onApply={handleCropApply}
+                    onClose={() => setCropTarget(null)}
+                />
+            )}
         </div>
     );
 };
