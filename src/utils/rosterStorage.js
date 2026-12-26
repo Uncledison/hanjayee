@@ -6,8 +6,8 @@
 // {
 //   targetYear: number,            // 예: 내년 (기본 currentYear + 1)
 //   heritageTitle: string,         // 예: '가 곡'
-//   members: [{ id, role, name, rrn, address, skill, job, bankAccount }],
-//   changes: [{ id, changeType, name, rrn, address, phone, bankAccount, reason }],
+//   members: [{ id, role, name, rrn, address, skill, job, bankName, bankAccount }],
+//   changes: [{ id, changeType, name, rrn, address, phone, bankName, bankAccount, reason }],
 // }
 
 export const ROSTER_STORAGE_KEY = 'hanjayee_roster_v1';
@@ -33,6 +33,7 @@ export const createMember = (patch = {}) => ({
     address: '',
     skill: '',
     job: '',
+    bankName: '',
     bankAccount: '',
     ...patch,
 });
@@ -44,6 +45,7 @@ export const createChange = (patch = {}) => ({
     rrn: '',
     address: '',
     phone: '',
+    bankName: '',
     bankAccount: '',
     reason: '',
     ...patch,
@@ -64,6 +66,7 @@ const normalizeMember = (raw, index) => ({
     address: asText(raw && raw.address).trim(),
     skill: asText(raw && raw.skill).trim(),
     job: asText(raw && raw.job).trim(),
+    bankName: asText(raw && raw.bankName).trim(),
     bankAccount: asText(raw && raw.bankAccount).trim(),
 });
 
@@ -74,6 +77,7 @@ const normalizeChange = (raw, index) => ({
     rrn: asText(raw && raw.rrn).trim(),
     address: asText(raw && raw.address).trim(),
     phone: asText(raw && raw.phone).trim(),
+    bankName: asText(raw && raw.bankName).trim(),
     bankAccount: asText(raw && raw.bankAccount).trim(),
     reason: asText(raw && raw.reason).trim(),
 });

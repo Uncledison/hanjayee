@@ -1487,12 +1487,40 @@ const PLAN_DATE_LINE_HEIGHT = PLAN_LINE_130(PLAN_DATE_VERTSIZE); // 1170
 const PLAN_BLANK8_VERTSIZE = 800; // 8pt (원본 charPr 12)
 const PLAN_BLANK8_LINE_HEIGHT = PLAN_LINE_130(PLAN_BLANK8_VERTSIZE) + 160; // 150% → 1200
 
-// 2부 서명 — 원본 파일 BinData/image1.png(534×242, 한자이 서명)을 public/signature-hanjayee.png 로 두고
-//   기본으로 넣는다. 불러오지 못하면 「한 자 이 (서명)」 글자만 남긴다(graceful fallback).
+// 2부 서명 — 원본 「2026전수교육실적보고서및2027전승계획서…hwpx」 의 Contents/section0.xml 맨 끝
+//   <hp:pic>(표 </hp:tbl> 바로 뒤, 같은 문단·같은 run 안에 놓인 부유 그림)을 그대로 옮긴다.
+//   · 원본 BinData/image1.png(534×242 RGBA, 한자이 서명)을 public/signature-hanjayee.png 로 둔다(같은 파일).
+//   · textWrap="BEHIND_TEXT"(글 뒤로) · treatAsChar="0" → 정보표의 「한 자 이 (서명)」 글자가
+//     그대로 보이고 그 뒤에 서명이 겹친다. 불러오지 못하면 그림만 빼고 「(서명)」 글자가 남는다.
 const SIGNATURE_FILE = 'signature-hanjayee.png';
 const SIGNATURE_ITEM_ID = 'image1';
 const SIGNATURE_FETCH_TIMEOUT_MS = 8000;
-const SIGNATURE_DISPLAY_W = 4600; // HWPUNIT ≈ 16.2mm — 정보표 오른쪽 칸(10202hu) 안에 들어가는 크기
+
+// 원본 hp:pic 수치 (section0.xml, </hp:tbl> 바로 다음 <hp:pic id="1280232493" …>)
+const SIGNATURE_PIC_ID = '1280232493';
+const SIGNATURE_INST_ID = '206490670';
+const SIGNATURE_Z_ORDER = '4';
+const SIGNATURE_ORG_W = 5981; // hp:orgSz 5981×2707 (원본 그림 534×242px 기준 잘린 영역)
+const SIGNATURE_ORG_H = 2707;
+const SIGNATURE_W = 6891; // hp:sz · hp:curSz · hp:imgRect — 24.31×13.29mm
+const SIGNATURE_H = 3768;
+const SIGNATURE_SCALE_X = '1.152148'; // hc:scaMatrix e1 = 6891 / 5981
+const SIGNATURE_SCALE_Y = '1.391947'; // hc:scaMatrix e4 = 3768 / 2707
+const SIGNATURE_OFFSET_Y = '4294966722'; // 원본 hp:offset y (int32 로는 -574)
+const SIGNATURE_IMG_DIM_W = 40080; // hp:imgClip right · hp:imgDim dimwidth
+const SIGNATURE_IMG_DIM_H = 18180; // hp:imgClip bottom · hp:imgDim dimheight
+// 종이(PAPER) 기준 절대 좌표 (1 HWPUNIT = 0.01pt)
+//   원본 수치: horzOffset 46932(469.32pt) · vertOffset 14906(149.06pt) — 원본 2부 표 오른쪽 위
+//   「한 자 이 (서명)」 글자 뒤에 서명이 걸치도록 잡힌 값이다.
+//   우리 2부 표는 원본보다 위에서 시작해(표 머리글 행 y 124.8 ~ 157.7pt, 원본 150.7 ~ 183.7pt)
+//   원본 수치를 그대로 쓰면 서명(149.1~186.7pt)이 「1월」 행 첫 줄을 가리게 된다.
+//   그래서 원본에서 서명이 「한 자 이 (서명)」 글자에 대해 놓인 상대 위치를 그대로 옮겼다:
+//     · 세로: 원본 서명 중심 167.90pt = 글자 중심 166.80pt + 1.10  →  우리 글자 중심 140.84pt + 1.10 = 141.94pt
+//              → 위 = 141.94 − 37.68/2 = 123.10pt → vertOffset 12310
+//     · 가로: 원본 서명 왼쪽 469.32pt = 글자 오른쪽 515.44pt − 46.12 → 우리 글자 오른쪽 509.76pt − 46.12 = 463.64pt
+//              → horzOffset 46364 (서명 오른쪽 끝 532.55pt — 원본처럼 표 오른쪽 테두리 밖으로 약 19pt 나온다)
+const SIGNATURE_VERT_OFFSET = 12310;
+const SIGNATURE_HORZ_OFFSET = 46364;
 
 const readPngSize = (bytes) => {
     if (!bytes || bytes.length < 24) return null;
@@ -1542,31 +1570,31 @@ const loadSignatureAsset = async () => {
     }
 };
 
-// 서명 칸 둘째 문단 — 글자처럼 취급(treatAsChar=1) 인라인 그림을 오른쪽 정렬 문단에 둔다
-const buildPlanSignatureParagraphXml = ({ pId, displayW, displayH, pixW, pixH, width, cellMarginX }) => {
-    const picXml = buildPicXml({
-        picId: 0,
-        itemId: SIGNATURE_ITEM_ID,
-        displayW,
-        displayH,
-        pixW,
-        pixH,
-        comment: '서명',
-    });
-    const innerWidth = Math.max(0, width - cellMarginX * 2 - PLAN_TEXT_INDENT * 2);
-    return (
-        `<hp:p id="${pId}" paraPrIDRef="${PLAN_PARA_RIGHT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
-        `<hp:run charPrIDRef="0">${picXml}<hp:t/></hp:run>` +
-        buildLinesegXml({
-            horzsize: innerWidth,
-            vertsize: displayH,
-            textheight: displayH,
-            baseline: Math.round(displayH * 0.85),
-            spacing: 0,
-        }) +
-        '</hp:p>'
-    );
-};
+// 2부 서명 그림 — 원본 <hp:pic> XML 을 태그·속성·수치 그대로 옮긴다(표 문단의 </hp:tbl> 바로 뒤에 둔다).
+// 글자처럼 취급하지 않고(treatAsChar="0") 글 뒤로(BEHIND_TEXT) 종이 기준 절대 좌표에 띄운다.
+const buildPlanSignaturePicXml = () =>
+    `<hp:pic id="${SIGNATURE_PIC_ID}" zOrder="${SIGNATURE_Z_ORDER}" numberingType="PICTURE" textWrap="BEHIND_TEXT" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${SIGNATURE_INST_ID}" reverse="0">` +
+    `<hp:offset x="0" y="${SIGNATURE_OFFSET_Y}"/>` +
+    `<hp:orgSz width="${SIGNATURE_ORG_W}" height="${SIGNATURE_ORG_H}"/>` +
+    `<hp:curSz width="${SIGNATURE_W}" height="${SIGNATURE_H}"/>` +
+    '<hp:flip horizontal="0" vertical="0"/>' +
+    '<hp:rotationInfo angle="0" centerX="3445" centerY="1884" rotateimage="1"/>' +
+    '<hp:renderingInfo>' +
+    '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="-574"/>' +
+    `<hc:scaMatrix e1="${SIGNATURE_SCALE_X}" e2="0" e3="0" e4="0" e5="${SIGNATURE_SCALE_Y}" e6="574"/>` +
+    '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
+    '</hp:renderingInfo>' +
+    `<hc:img binaryItemIDRef="${SIGNATURE_ITEM_ID}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>` +
+    `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${SIGNATURE_ORG_W}" y="0"/><hc:pt2 x="${SIGNATURE_ORG_W}" y="${SIGNATURE_ORG_H}"/><hc:pt3 x="0" y="${SIGNATURE_ORG_H}"/></hp:imgRect>` +
+    `<hp:imgClip left="0" right="${SIGNATURE_IMG_DIM_W}" top="0" bottom="${SIGNATURE_IMG_DIM_H}"/>` +
+    '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
+    `<hp:imgDim dimwidth="${SIGNATURE_IMG_DIM_W}" dimheight="${SIGNATURE_IMG_DIM_H}"/>` +
+    '<hp:effects/>' +
+    `<hp:sz width="${SIGNATURE_W}" widthRelTo="ABSOLUTE" height="${SIGNATURE_H}" heightRelTo="ABSOLUTE" protect="0"/>` +
+    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="${SIGNATURE_VERT_OFFSET}" horzOffset="${SIGNATURE_HORZ_OFFSET}"/>` +
+    '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
+    '<hp:shapeComment>그림입니다.\n원본 그림의 이름: 어머니 사인.png\n원본 그림의 크기: 가로 534pixel, 세로 242pixel</hp:shapeComment>' +
+    '</hp:pic>';
 
 // 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
 const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, signature = null }) => {
@@ -1585,49 +1613,20 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
             indent: PLAN_TEXT_INDENT * 2,
         }));
 
-    // 서명 칸 — 서명 이미지가 있으면 「한 자 이」 아래에 사인(기본), 없으면 「한 자 이 (서명)」 글자
+    // 서명 칸 — 서명 이미지가 있든 없든 원본처럼 「한 자 이 (서명)」 14pt 우측 정렬 글자를 둔다.
+    // 서명 그림은 이 글자 뒤에 떠 있는 그림(BEHIND_TEXT)이라 글자가 그대로 보인다.
     const signName = formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '');
-    let signCellHeight = 0;
-    let signParagraphs = null;
-    let signParagraphXmls = null;
-    if (signature) {
-        const displayW = SIGNATURE_DISPLAY_W;
-        const displayH = Math.max(1, Math.round((displayW * signature.pixH) / signature.pixW));
-        signParagraphXmls = [
-            buildCellParagraphXml({
-                pId: ids.nextPid(),
-                text: signName,
-                paraPrIDRef: PLAN_PARA_RIGHT,
-                charPrIDRef: CHAR_PLAN_SIGN_14,
-                vertsize: PLAN_SIGN_VERTSIZE,
-                lineHeight: PLAN_SIGN_LINE_HEIGHT,
-                width: w4,
-                marginX: PLAN_CELL_MARGIN_X,
-                indent: PLAN_TEXT_INDENT * 2,
-            }),
-            buildPlanSignatureParagraphXml({
-                pId: ids.nextPid(),
-                displayW,
-                displayH,
-                pixW: signature.pixW,
-                pixH: signature.pixH,
-                width: w4,
-                cellMarginX: PLAN_CELL_MARGIN_X,
-            }),
-        ];
-        signCellHeight = PLAN_SIGN_LINE_HEIGHT + displayH;
-    } else {
-        // 서명 이미지를 못 불러오면 — 「한 자 이」 아래 「(서명)」 글자만 남긴다(오른쪽 정렬, 깨지지 않음)
-        signParagraphs = [signName, '(서명)'].map((text) => ({
-            text,
+    const signParagraphs = [
+        {
+            text: `${signName} (서명)`,
             paraPrIDRef: PLAN_PARA_RIGHT,
             charPrIDRef: CHAR_PLAN_SIGN_14,
             vertsize: PLAN_SIGN_VERTSIZE,
             lineHeight: PLAN_SIGN_LINE_HEIGHT,
             indent: PLAN_TEXT_INDENT * 2,
-        }));
-        signCellHeight = signParagraphs.length * PLAN_SIGN_LINE_HEIGHT;
-    }
+        },
+    ];
+    const signCellHeight = PLAN_SIGN_LINE_HEIGHT;
 
     // 정보표 머리글 행 높이 — 두 줄짜리 11pt(2860) / 10pt(2600) / 서명 칸 중 가장 큰 값
     const infoHeight =
@@ -1773,9 +1772,8 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                     ...planCellMargins,
                 }),
                 buildRichCellXml({
-                    pIds: signParagraphs ? signParagraphs.map(() => ids.nextPid()) : [],
-                    paragraphs: signParagraphs || undefined,
-                    paragraphXmls: signParagraphXmls,
+                    pIds: signParagraphs.map(() => ids.nextPid()),
+                    paragraphs: signParagraphs,
                     colAddr: 4,
                     rowAddr: 0,
                     width: w4,
@@ -1887,6 +1885,8 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
     return {
         rowCount: totalRows,
         height: tableHeight,
+        // 서명 그림은 표 문단의 </hp:tbl> 바로 뒤에 둔다(원본과 같은 자리·같은 run)
+        signatureXml: signature ? buildPlanSignaturePicXml() : '',
         xml:
             `<hp:tbl id="2" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="5" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
             `<hp:sz width="${PLAN_TABLE_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +
@@ -2262,6 +2262,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
         `<hp:p id="${ids.nextPid()}" paraPrIDRef="${PARA_LEFT}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
         '<hp:run charPrIDRef="0">' +
         planTable.xml +
+        (planTable.signatureXml || '') +
         '<hp:t/>' +
         '</hp:run>' +
         buildTableParagraphLinesegXml(planTable.height) +
@@ -2484,7 +2485,9 @@ const buildChangeRows = (change) => {
     if (pick(change.rrn)) rows.push(['주민번호', pick(change.rrn)]);
     if (pick(change.address)) rows.push(['주소', pick(change.address)]);
     if (pick(change.phone)) rows.push(['전화번호', pick(change.phone)]);
-    if (pick(change.bankAccount)) rows.push(['계좌번호', pick(change.bankAccount)]);
+    // 원본 명단 「계좌번호 : 농협 808-02-030452」 처럼 은행명과 계좌번호를 한 칸에 띄어쓰기로 잇는다
+    const accountText = [pick(change.bankName), pick(change.bankAccount)].filter(Boolean).join(' ');
+    if (accountText) rows.push(['계좌번호', accountText]);
     if (pick(change.reason)) rows.push(['변경사유', pick(change.reason)]);
     return rows;
 };
@@ -2566,6 +2569,11 @@ export const generateRosterHwpxDocument = (rosterInput) => {
     const pTable = ids.nextPid();
 
     // 표 행 — 입력된 구성원, 없으면 빈 양식 1행
+    // 통장번호 칸은 원본처럼 「은행명 / 계좌번호」 두 줄(은행명이 없으면 계좌번호만)
+    const formatRosterAccount = (member) =>
+        [String(member.bankName ?? '').trim(), String(member.bankAccount ?? '').trim()]
+            .filter(Boolean)
+            .join('\n');
     const memberRows = roster.members.map((member) => [
         formatRosterRole(member.role),
         member.name,
@@ -2573,7 +2581,7 @@ export const generateRosterHwpxDocument = (rosterInput) => {
         member.address,
         member.skill,
         member.job,
-        member.bankAccount,
+        formatRosterAccount(member),
     ]);
     if (memberRows.length === 0) memberRows.push(ROSTER_HEADERS.map(() => ''));
 
