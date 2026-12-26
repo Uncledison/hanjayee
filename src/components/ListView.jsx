@@ -98,7 +98,9 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
                             </span>
                         </h3>
                         <div className="space-y-2.5 px-2">
-                            {groupedLectures[month].map(lecture => (
+                            {groupedLectures[month].map(lecture => {
+                                const photos = getPhotosForLecture(lecture.id);
+                                return (
                                 <div key={lecture.id} className="glass-panel p-3.5 hover:bg-white transition-all group relative overflow-hidden">
                                     <div className="flex justify-between items-start mb-2 relative z-10">
                                         <div className="flex items-center gap-3">
@@ -123,13 +125,13 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
                                                         }`}>
                                                         {getCategory(lecture)}
                                                     </span>
-                                                    {getPhotosForLecture(lecture.id).length > 0 && (
+                                                    {photos.length > 0 && (
                                                         <span
-                                                            aria-label={`사진 ${getPhotosForLecture(lecture.id).length}장`}
+                                                            aria-label={`사진 ${photos.length}장`}
                                                             className="inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-sky-50 text-sky-600 border border-sky-100"
                                                         >
                                                             <Camera size={11} />
-                                                            {getPhotosForLecture(lecture.id).length}
+                                                            {photos.length}
                                                         </span>
                                                     )}
                                                 </div>
@@ -179,9 +181,34 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
                                                 {lecture.content}
                                             </div>
                                         )}
+                                        {photos.length > 0 && (
+                                            <div className="flex gap-1.5 overflow-x-auto pb-1">
+                                                {photos.map(photo => {
+                                                    const label = photo.attendee_name ? `${photo.attendee_name} 전승사진` : '전승사진';
+                                                    return (
+                                                        <button
+                                                            key={photo.id}
+                                                            type="button"
+                                                            onClick={() => onEdit(lecture)}
+                                                            aria-label={`${label} 크게 보기`}
+                                                            title={label}
+                                                            className="shrink-0 block active:scale-95 transition-transform"
+                                                        >
+                                                            <img
+                                                                src={photo.photo_url}
+                                                                alt={label}
+                                                                loading="lazy"
+                                                                className="block w-14 h-14 sm:w-16 sm:h-16 object-cover rounded-xl border border-slate-200 bg-slate-100 shrink-0"
+                                                            />
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 ))}
