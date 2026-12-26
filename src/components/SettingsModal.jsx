@@ -1,11 +1,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, ImagePlus, Trash2, SlidersHorizontal, Info } from 'lucide-react';
+import {
+    X,
+    ImagePlus,
+    Trash2,
+    SlidersHorizontal,
+    Info,
+    Crop,
+    ChevronDown,
+    ScanFace,
+    Sparkles,
+    UserPlus,
+    Loader2,
+    AlertCircle,
+    Check,
+} from 'lucide-react';
 import {
     DEFAULT_PART2_TITLE,
     DEFAULT_PART3_TITLE,
     resolvePartTitles,
 } from '../utils/reportSettings';
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
+import PhotoCropModal from './PhotoCropModal';
+import {
+    FACE_MODEL_LOAD_ERROR,
+    FACE_NOT_FOUND_ERROR,
+    addFaceProfile,
+    createFaceThumbDataUrl,
+    detectLargestFace,
+    isFaceModelsReady,
+    listFaceProfiles,
+    loadDrawableImage,
+    loadFaceModels,
+    matchFaceDescriptor,
+    removeFaceProfile,
+} from '../utils/faceTools';
 
 // 끌어다 놓은 파일이 전승사진으로 받을 이미지인지 (파일 선택 input 과 같은 기준)
 // OS 에 따라 type 이 비어 있을 수 있어 확장자도 함께 본다.
@@ -73,13 +101,162 @@ const SettingsModal = ({
     const [isDragging, setIsDragging] = useState(false);
     const [dropNotice, setDropNotice] = useState('');
 
+    // 사진 크랍 모달 — 지금 열려 있는 사진 id
+    const [cropPhotoId, setCropPhotoId] = useState(null);
+    const cropPhoto = cropPhotoId ? photos.find((photo) => photo.id === cropPhotoId) || null : null;
+
+    // 기준 얼굴 프로필 (브라우저 localStorage) · 접힌 섹션이 기본
+    const [faceOpen, setFaceOpen] = useState(false);
+    const [profiles, setProfiles] = useState(() => listFaceProfiles());
+    const [newFaceName, setNewFaceName] = useState('');
+    const [refBusy, setRefBusy] = useState(null); // null | 'model' | 'detect'
+    const [refError, setRefError] = useState('');
+    const [refNotice, setRefNotice] = useState('');
+    const refPhotoInputRef = useRef(null);
+
+    // 얼굴로 이름 추천 진행 상태
+    const [suggestBusy, setSuggestBusy] = useState(null); // { done, total } | null
+    const [suggestNotice, setSuggestNotice] = useState('');
+    const [suggestError, setSuggestError] = useState('');
+
     useEffect(() => {
         const onKey = (e) => {
-            if (e.key === 'Escape') onClose();
+            // 크랍 모달이 위에 떠 있으면 크랍 모달만 닫는다
+            if (e.key === 'Escape' && !cropPhotoId) onClose();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    }, [onClose, cropPhotoId]);
+
+    // 기준 얼굴 프로필
+    const handleToggleFace = () => {
+        if (!faceOpen) setProfiles(listFaceProfiles());
+        setFaceOpen(!faceOpen);
+    };
+
+    const handleRefPhotoAddClick = () => {
+        if (refBusy) return;
+        if (!newFaceName.trim()) {
+            setRefError('먼저 이름을 입력해 주세요.');
+            setRefNotice('');
+            return;
+        }
+        setRefError('');
+        refPhotoInputRef.current?.click();
+    };
+
+    const handleRefPhotoChange = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        const name = newFaceName.trim();
+        if (!name) {
+            setRefError('먼저 이름을 입력해 주세요.');
+            setRefNotice('');
+            return;
+        }
+        setRefError('');
+        setRefNotice('');
+        setRefBusy(isFaceModelsReady() ? 'detect' : 'model');
+        try {
+            if (!isFaceModelsReady()) await loadFaceModels();
+            setRefBusy('detect');
+            const img = await loadDrawableImage(file);
+            const face = await detectLargestFace(img, { withDescriptors: true });
+            if (!face || !face.descriptor) {
+                setRefError(FACE_NOT_FOUND_ERROR);
+                return;
+            }
+            const saved = addFaceProfile({
+                name,
+                descriptor: face.descriptor,
+                thumbDataUrl: createFaceThumbDataUrl(img, face.box),
+            });
+            if (!saved) {
+                setRefError('얼굴 정보를 저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.');
+                return;
+            }
+            setProfiles(listFaceProfiles());
+            setNewFaceName('');
+            setRefNotice(`‘${name}’ 얼굴을 등록했어요. 이제 ‘얼굴로 이름 추천’을 눌러 보세요.`);
+        } catch (err) {
+            setRefError((err && err.message) || FACE_MODEL_LOAD_ERROR);
+        } finally {
+            setRefBusy(null);
+        }
+    };
+
+    const handleRemoveProfile = (id) => {
+        setProfiles(removeFaceProfile(id));
+        setRefError('');
+        setRefNotice('');
+        setSuggestNotice('');
+        setSuggestError('');
+    };
+
+    const handleSuggestNames = async () => {
+        if (suggestBusy || profiles.length === 0 || photos.length === 0) return;
+        setSuggestError('');
+        setSuggestNotice('');
+        setSuggestBusy({ done: 0, total: photos.length });
+        try {
+            await loadFaceModels();
+            let matched = 0;
+            for (let i = 0; i < photos.length; i += 1) {
+                const photo = photos[i];
+                try {
+                    const face = await detectLargestFace(photo.originalUrl || photo.previewUrl, {
+                        withDescriptors: true,
+                    });
+                    if (face && face.descriptor) {
+                        const hit = matchFaceDescriptor(face.descriptor, profiles);
+                        if (hit) {
+                            onUpdatePhoto(photo.id, {
+                                caption: hit.profile.name,
+                                captionSuggested: true,
+                            });
+                            matched += 1;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('얼굴 추천 중 사진을 건너뜁니다:', photo && photo.caption, err);
+                }
+                setSuggestBusy({ done: i + 1, total: photos.length });
+            }
+            if (matched > 0) {
+                setSuggestNotice(
+                    `${matched}장의 이름을 추천했어요. 사진 옆 ‘추천’ 표시를 보고 한 번 확인해 주세요.`
+                );
+            } else {
+                setSuggestNotice('등록한 얼굴과 맞는 사진을 찾지 못했어요.');
+            }
+        } catch (err) {
+            setSuggestError((err && err.message) || FACE_MODEL_LOAD_ERROR);
+        } finally {
+            setSuggestBusy(null);
+        }
+    };
+
+    // 크랍 결과 반영 — 처음 자를 때의 원본(자르기 전) 주소를 남겨 언제든 다시 크랍할 수 있게 한다
+    const handleCropApply = (photo, result) => {
+        const patch = {
+            blob: result.blob,
+            previewUrl: result.previewUrl,
+            width: result.width,
+            height: result.height,
+            crop: result.crop,
+        };
+        if (!photo.originalUrl) {
+            patch.originalUrl = photo.previewUrl;
+            patch.originalWidth = result.sourceWidth;
+            patch.originalHeight = result.sourceHeight;
+        }
+        if (photo.previewUrl && photo.previewUrl !== photo.originalUrl && photo.previewUrl !== result.previewUrl) {
+            const staleUrl = photo.previewUrl;
+            window.setTimeout(() => URL.revokeObjectURL(staleUrl), 1500);
+        }
+        onUpdatePhoto(photo.id, patch);
+    }; 
 
     // 모달이 열려 있는 동안 전승사진 영역 밖에 사진을 잘못 놓아도
     // 브라우저가 이미지 파일로 이동하지 않게 막는다.
@@ -168,6 +345,7 @@ const SettingsModal = ({
     const openPicker = () => fileInputRef.current?.click();
 
     return (
+        <>
         <div
             className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-3"
             onClick={onClose}
@@ -253,11 +431,31 @@ const SettingsModal = ({
                             isDragging ? 'bg-indigo-50/60 ring-2 ring-indigo-300' : ''
                         }`}
                     >
-                        <div className="flex items-center justify-between mb-1">
+                        <div className="flex items-center justify-between mb-1 gap-2">
                             <h4 className="text-xs font-bold text-slate-500 tracking-wide">전승사진</h4>
-                            <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full" data-heritage-count>
-                                {photos.length}장
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                                {profiles.length > 0 && photos.length > 0 && (
+                                    <button
+                                        type="button"
+                                        data-face-suggest
+                                        onClick={handleSuggestNames}
+                                        disabled={!!suggestBusy}
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 px-2 py-1 rounded-lg transition-colors"
+                                    >
+                                        {suggestBusy ? (
+                                            <Loader2 size={11} className="animate-spin" />
+                                        ) : (
+                                            <Sparkles size={11} strokeWidth={2.2} />
+                                        )}
+                                        {suggestBusy
+                                            ? `추천 중 ${suggestBusy.done}/${suggestBusy.total}`
+                                            : '얼굴로 이름 추천'}
+                                    </button>
+                                )}
+                                <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full" data-heritage-count>
+                                    {photos.length}장
+                                </span>
+                            </div>
                         </div>
                         <p className="text-[11px] leading-relaxed text-slate-400 mb-3">
                             사진을 넣으면 촬영날짜 순으로 월별 정리해 1부 일정표와 2부 ‘{titles.part2Title}’ 뒤에 3부 ‘{titles.part3Title}’ 페이지로
@@ -315,6 +513,25 @@ const SettingsModal = ({
                             </p>
                         )}
 
+                        {(suggestNotice || suggestError) && (
+                            <p
+                                role="status"
+                                data-face-suggest-notice={suggestError ? 'error' : 'ok'}
+                                className={`mt-2.5 flex items-start gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-medium ${
+                                    suggestError
+                                        ? 'border-red-100 bg-red-50 text-red-600'
+                                        : 'border-indigo-100 bg-indigo-50 text-indigo-700'
+                                }`}
+                            >
+                                {suggestError ? (
+                                    <AlertCircle size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                ) : (
+                                    <Sparkles size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                )}
+                                <span>{suggestError || suggestNotice}</span>
+                            </p>
+                        )}
+
                         {photos.length === 0 ? (
                             <button
                                 type="button"
@@ -347,8 +564,12 @@ const SettingsModal = ({
                                                 <div
                                                     key={photo.id}
                                                     data-heritage-item
+                                                    data-photo-id={photo.id}
                                                     data-date={photo.date}
                                                     data-caption={photo.caption}
+                                                    data-width={photo.width || ''}
+                                                    data-height={photo.height || ''}
+                                                    data-cropped={photo.originalUrl ? 'true' : 'false'}
                                                     className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-2"
                                                 >
                                                     <img
@@ -373,26 +594,57 @@ const SettingsModal = ({
                                                             data-heritage-caption
                                                             value={photo.caption}
                                                             placeholder="사진 이름"
-                                                            onChange={(e) => onUpdatePhoto(photo.id, { caption: e.target.value })}
+                                                            onChange={(e) =>
+                                                                onUpdatePhoto(photo.id, {
+                                                                    caption: e.target.value,
+                                                                    captionSuggested: false,
+                                                                })
+                                                            }
                                                             className="block w-full text-xs font-medium text-slate-800 !py-1 !px-2"
                                                         />
-                                                        {!photo.dateFromExif && (
-                                                            <span
-                                                                data-no-exif-badge
-                                                                className="inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 border border-amber-100"
-                                                            >
-                                                                {NO_EXIF_BADGE}
-                                                            </span>
+                                                        {(photo.captionSuggested || !photo.dateFromExif) && (
+                                                            <div className="flex items-center gap-1 flex-wrap">
+                                                                {photo.captionSuggested && (
+                                                                    <span
+                                                                        data-suggest-badge
+                                                                        className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-600 border border-indigo-100"
+                                                                    >
+                                                                        <Sparkles size={9} strokeWidth={2.4} />
+                                                                        추천
+                                                                    </span>
+                                                                )}
+                                                                {!photo.dateFromExif && (
+                                                                    <span
+                                                                        data-no-exif-badge
+                                                                        className="inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 border border-amber-100"
+                                                                    >
+                                                                        {NO_EXIF_BADGE}
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                         )}
                                                     </div>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="사진 삭제"
-                                                        onClick={() => onRemovePhoto(photo.id)}
-                                                        className="p-2 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
-                                                    >
-                                                        <Trash2 size={15} />
-                                                    </button>
+                                                    <div className="flex flex-col items-center gap-1 shrink-0">
+                                                        <button
+                                                            type="button"
+                                                            data-photo-crop
+                                                            aria-label="사진 크랍"
+                                                            title="사진 크랍"
+                                                            onClick={() => setCropPhotoId(photo.id)}
+                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-slate-200 bg-white text-[10px] font-semibold text-slate-500 hover:text-indigo-600 hover:border-indigo-200 hover:bg-indigo-50 transition-colors shrink-0"
+                                                        >
+                                                            <Crop size={12} strokeWidth={1.9} />
+                                                            크랍
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            aria-label="사진 삭제"
+                                                            onClick={() => onRemovePhoto(photo.id)}
+                                                            className="p-1.5 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
+                                                        >
+                                                            <Trash2 size={15} />
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             ))}
                                         </div>
@@ -413,6 +665,148 @@ const SettingsModal = ({
                             </div>
                         )}
                     </section>
+
+                    {/* 기준 얼굴 등록 — 접힌 상태가 기본 */}
+                    <section data-face-section className="rounded-2xl border border-slate-200 bg-slate-50/70">
+                        <button
+                            type="button"
+                            data-face-toggle
+                            aria-expanded={faceOpen}
+                            aria-controls="face-profiles-panel"
+                            onClick={handleToggleFace}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
+                        >
+                            <span className="flex items-center gap-2">
+                                <ScanFace size={15} className="text-indigo-500" strokeWidth={1.8} />
+                                <span className="text-xs font-bold text-slate-600">
+                                    얼굴 이름 자동 추천{' '}
+                                    <span className="font-normal text-slate-400">(선택)</span>
+                                </span>
+                            </span>
+                            <ChevronDown
+                                size={16}
+                                className={`text-slate-400 transition-transform ${faceOpen ? 'rotate-180' : ''}`}
+                            />
+                        </button>
+
+                        {faceOpen && (
+                            <div
+                                id="face-profiles-panel"
+                                className="px-3 pb-3 pt-2.5 space-y-2.5 border-t border-slate-200/70"
+                            >
+                                <p className="text-[11px] leading-relaxed text-slate-400">
+                                    외부 전송 없이 이 브라우저 안에서만 계산·저장돼요.
+                                    <br />
+                                    이름을 아는 분의 얼굴을 등록해 두면, 전승사진에서 같은 얼굴을 찾아 사진
+                                    이름을 추천해요.
+                                </p>
+
+                                <div className="space-y-1.5">
+                                    <input
+                                        type="text"
+                                        data-face-name-input
+                                        aria-label="등록할 얼굴 이름"
+                                        value={newFaceName}
+                                        placeholder="이름 (예: 한자이 명인)"
+                                        onChange={(e) => setNewFaceName(e.target.value)}
+                                        className="block w-full text-xs font-medium !py-1.5 !px-2.5"
+                                    />
+                                    <input
+                                        ref={refPhotoInputRef}
+                                        type="file"
+                                        accept="image/*"
+                                        data-face-photo-input
+                                        className="hidden"
+                                        onChange={handleRefPhotoChange}
+                                    />
+                                    <button
+                                        type="button"
+                                        data-face-photo-add
+                                        onClick={handleRefPhotoAddClick}
+                                        disabled={!!refBusy}
+                                        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-600 text-xs font-bold py-2 transition-colors disabled:opacity-60"
+                                    >
+                                        {refBusy ? (
+                                            <Loader2 size={13} className="animate-spin" />
+                                        ) : (
+                                            <UserPlus size={13} strokeWidth={1.9} />
+                                        )}
+                                        {refBusy === 'model'
+                                            ? '얼굴 인식 모델 준비 중…'
+                                            : refBusy === 'detect'
+                                              ? '얼굴을 찾는 중…'
+                                              : '얼굴 사진 선택해 등록'}
+                                    </button>
+                                    {refBusy === 'model' && (
+                                        <p data-face-busy className="text-[10px] text-center text-indigo-400">
+                                            처음 한 번만 AI 모델(약 6.7MB)을 내려받아요.
+                                        </p>
+                                    )}
+                                </div>
+
+                                {refError && (
+                                    <p
+                                        role="alert"
+                                        data-face-error
+                                        className="flex items-start gap-1.5 rounded-xl border border-red-100 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-600"
+                                    >
+                                        <AlertCircle size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                        <span>{refError}</span>
+                                    </p>
+                                )}
+                                {refNotice && (
+                                    <p
+                                        role="status"
+                                        data-face-notice
+                                        className="flex items-start gap-1.5 rounded-xl border border-emerald-100 bg-emerald-50 px-2.5 py-2 text-[11px] font-medium text-emerald-700"
+                                    >
+                                        <Check size={13} strokeWidth={2.2} className="mt-px shrink-0" />
+                                        <span>{refNotice}</span>
+                                    </p>
+                                )}
+
+                                {profiles.length === 0 ? (
+                                    <p data-face-empty className="text-[11px] text-slate-400">
+                                        아직 등록한 얼굴이 없어요.
+                                    </p>
+                                ) : (
+                                    <ul className="flex flex-wrap gap-1.5" data-face-profiles>
+                                        {profiles.map((profile) => (
+                                            <li
+                                                key={profile.id}
+                                                data-face-profile={profile.name}
+                                                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white py-1 pl-1 pr-1 shadow-sm"
+                                            >
+                                                {profile.thumbDataUrl ? (
+                                                    <img
+                                                        src={profile.thumbDataUrl}
+                                                        alt=""
+                                                        className="h-6 w-6 rounded-full object-cover"
+                                                    />
+                                                ) : (
+                                                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-[10px] font-bold text-slate-400">
+                                                        {profile.name.slice(0, 1)}
+                                                    </span>
+                                                )}
+                                                <span className="text-[11px] font-semibold text-slate-600">
+                                                    {profile.name}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    data-face-profile-delete
+                                                    aria-label={`${profile.name} 얼굴 삭제`}
+                                                    onClick={() => handleRemoveProfile(profile.id)}
+                                                    className="rounded-full p-1 text-slate-300 hover:bg-red-50 hover:text-red-500 transition-colors"
+                                                >
+                                                    <X size={12} strokeWidth={2.4} />
+                                                </button>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        )}
+                    </section>
                 </div>
 
                 <div className="px-4 py-3 border-t border-slate-100 shrink-0">
@@ -426,6 +820,16 @@ const SettingsModal = ({
                 </div>
             </div>
         </div>
+
+        {/* 사진 크랍 모달 — 설정 모달 위에 겹쳐 연다 */}
+        {cropPhoto && (
+            <PhotoCropModal
+                photo={cropPhoto}
+                onApply={(result) => handleCropApply(cropPhoto, result)}
+                onClose={() => setCropPhotoId(null)}
+            />
+        )}
+        </>
     );
 };
 

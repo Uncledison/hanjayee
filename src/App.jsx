@@ -65,6 +65,10 @@ function App() {
     setHeritagePhotos((prev) => {
       const target = prev.find((photo) => photo.id === id);
       if (target && target.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      // 크랍 전 원본 주소가 남아 있으면 함께 정리한다
+      if (target && target.originalUrl && target.originalUrl !== target.previewUrl) {
+        URL.revokeObjectURL(target.originalUrl);
+      }
       return prev.filter((photo) => photo.id !== id);
     });
   }, []);
@@ -73,6 +77,9 @@ function App() {
     setHeritagePhotos((prev) => {
       prev.forEach((photo) => {
         if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
+        if (photo.originalUrl && photo.originalUrl !== photo.previewUrl) {
+          URL.revokeObjectURL(photo.originalUrl);
+        }
       });
       return [];
     });
