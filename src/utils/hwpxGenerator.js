@@ -11,7 +11,9 @@ const CELL_MARGIN_X = 283;
 const CELL_MARGIN_Y = 141;
 
 // ---------------------------------------------------------------------------
-// 2부 · 전수장학생 사진 페이지 규격 (HWPUNIT: 1mm = 283.46)
+// 2부 · 전수장학생 사진 페이지 규격 (HWPUNIT: 1mm = 7200/25.4 ≈ 283.4646 hu)
+//   A4(59528×84186 hu = 210×297mm)에서 좌우 여백 8504 hu(30mm)×2를 뺀 본문 폭 = 42520 hu(150mm).
+//   사진 최대 폭은 본문 폭 그대로 150mm(PHOTO_MAX_W = 42520 hu) — 좌우가 꽉 차게.
 //   표 없이 가운데 정렬 문단으로 사진 1장 + 캡션 1줄. 글꼴은 1부와 같은 '맑은 고딕'.
 //   텍스트 위계는 1부 제목·본문과 맞춘다:
 //     제목  '전수장학생 사진'  16pt 굵게 #000000 (1부 제목과 동일 · 2부 맨 처음 1번만)
@@ -19,24 +21,34 @@ const CELL_MARGIN_Y = 141;
 //     캡션  '김영미 전수장학생' 10pt 보통 #222222 (가운데 정렬 · 장소·행사명 없음)
 //   한 쪽에는 사진을 딱 2장만 둔다. 3번째·5번째… 사진 차례에 pageBreak="1"을 걸어
 //   (새 날짜 문단이 앞에 있으면 그 날짜 문단에) 강제로 다음 쪽을 시작한다.
+//   빈 줄(실제 빈 <hp:p> 1개, 1200 hu ≈ 4.2mm)은
+//     · 날짜 ↔ 사진 사이,
+//     · 캡션 ↔ 같은 쪽의 다음 사진 사이 — 같은 날짜여도 무조건, 다음 날짜 앞도 동일.
+//   쪽의 마지막 사진 캡션 뒤에는 넣지 않는다(빈 줄만 다음 쪽으로 넘어가지 않게).
 //   실제 한컴 한글 A4 세로(84186 hu, 위 5668 · 아래 4252 제외 본문 74266 hu,
 //   줄맞춤 여유를 뺀 안전 본문 높이 62000 hu) 기준 쪽 높이 예산:
 //     제목  1600 + 줄간격 480 + next 240                       = 2320
 //     날짜  1200 + 줄간격 240 + next 160                       = 1600
-//     빈줄  1000 + 줄간격 200                                   = 1200  (날짜 뒤·다음 날짜 앞 엔터 1줄)
-//     사진  23000 + next 280                                    = 23280
-//     캡션  prev 200 + 1000 + 줄간격 200 + next 700             = 2100
-//   · 2부 첫 쪽, 날짜 2개(날짜A+빈줄+사진1+캡션1+빈줄+날짜B+빈줄+사진1+캡션2)
-//       = 2320 + 2×1600 + 3×1200 + 2×23280 + 2×2100 = 59880 hu
-//   · 일반 쪽 (날짜+빈줄+사진2+캡션2) = 1600+1200+2×23280+2×2100 = 53560 hu
-//   · 일반 쪽 날짜 2개 = 2×1600+3×1200+2×23280+2×2100 = 57560 hu
-//   가장 큰 쪽 = 59880 hu ≤ 62000 hu (여유 2120 hu ≈ 7.5mm).
+//     빈줄  1000 + 줄간격 200                                   = 1200  (날짜 뒤·캡션 뒤 엔터 1줄)
+//     사진  24000 + next 280                                    = 24280
+//     캡션  prev 200 + 1000 + 줄간격 200 + next 200             = 1600
+//   · 첫 쪽, 날짜 2개(제목+날짜A+빈줄+사진1+캡션1+빈줄+날짜B+빈줄+사진2+캡션2)
+//       = 2320 + 2×1600 + 3×1200 + 2×24280 + 2×1600 = 60880 hu
+//   · 첫 쪽, 같은 날짜 2장(제목+날짜+빈줄+사진1+캡션1+빈줄+사진2+캡션2)
+//       = 2320 + 1600 + 2×1200 + 2×24280 + 2×1600 = 58080 hu
+//   · 일반 쪽 같은 날짜 2장(날짜+빈줄+사진1+캡션1+빈줄+사진2+캡션2)
+//       = 1600 + 2×1200 + 2×24280 + 2×1600 = 55760 hu
+//   · 일반 쪽 날짜 2개 = 2×1600 + 3×1200 + 2×24280 + 2×1600 = 58560 hu
+//   가장 큰 쪽 = 60880 hu ≤ 62000 hu (여유 1120 hu ≈ 4.0mm).
 //   사진과 캡션 사이 = 사진 next 280 + 캡션 prev 200 = 480 hu (약 1.7mm).
 //   사진 크기(비율 유지, PHOTO_MAX_W × PHOTO_MAX_H 안):
-//     가로 4:3 → 30667×23000 · 가로 16:9 → 37000×20813 · 세로 3:4 → 17250×23000
+//     가로 16:9 → 42520×23918 (150.0×84.4mm · 폭 그대로 150mm)
+//     가로 4:3  → 32000×24000 (112.9×84.7mm · 높이 상한에 걸려 폭은 112.9mm)
+//     정사각 1:1 → 24000×24000 · 세로 3:4 → 18000×24000 (높이 84.7mm 상한)
 // ---------------------------------------------------------------------------
-const PHOTO_MAX_W = 37000; // 약 130.5mm (본문 폭 42520 안)
-const PHOTO_MAX_H = 23000; // 약 81.1mm (빈 줄 자리를 위해 24000 → 23000)
+const HWPUNIT_PER_MM = 7200 / 25.4; // 1inch = 25.4mm = 7200 hu
+const PHOTO_MAX_W = Math.round(150 * HWPUNIT_PER_MM); // 150mm = 42520 hu — 본문 폭(42520)과 같다
+const PHOTO_MAX_H = 24000; // 약 84.7mm — 첫 쪽(제목·날짜 2개)까지 2장이 62000 hu 안에 들어오는 높이 상한
 const PHOTO_PER_PAGE = 2; // 한 쪽에 딱 2장 (강제 쪽 나눔)
 const PHOTO_SHEET_BODY_LIMIT = 62000; // A4 본문의 안전 높이 (hu)
 const PHOTO_TITLE_VERT = 1600; // 제목 16pt
@@ -52,12 +64,12 @@ const PHOTO_TITLE_NEXT = 240; // 제목 아래 여백
 const PHOTO_DATE_NEXT = 160; // 날짜 아래 여백
 const PHOTO_IMAGE_NEXT = 280; // 사진 문단 next 여백 (200~280)
 const PHOTO_CAPTION_PREV = 200; // 캡션 문단 prev 여백 (140~200) → 사진과 약 480 hu(≈1.7mm) 띄움
-const PHOTO_CAPTION_NEXT = 700; // 캡션 문단 next 여백 (600~800) → 다음 사진 덩어리와 숨 쉴 공간
+const PHOTO_CAPTION_NEXT = 200; // 캡션 문단 next 여백 — 캡션 뒤 빈 줄(1200)이 다음 사진과 띄운다
 const PHOTO_TITLE_PARA = 2; // 가운데, 130%, next 240
 const PHOTO_DATE_PARA = 3; // 왼쪽, 120%, next 160, keepWithNext
 const PHOTO_IMAGE_PARA = 4; // 가운데, 100%, next 280, keepWithNext(사진이 캡션과 떨어지지 않게)
-const PHOTO_CAPTION_PARA = 5; // 가운데, 120%, prev 200, next 700
-const PHOTO_BLANK_PARA = 6; // 빈 줄 문단(10pt, 120%, 여백 0) — 날짜↔사진, 캡션↔다음 날짜 사이 엔터 1줄
+const PHOTO_CAPTION_PARA = 5; // 가운데, 120%, prev 200, next 200
+const PHOTO_BLANK_PARA = 6; // 빈 줄 문단(10pt, 120%, 여백 0) — 날짜↔사진, 캡션↔같은 쪽 다음 사진(같은 날짜 포함) 사이 엔터 1줄
 // 빈 줄 문단(실제 <hp:p> 1개) 높이: 10pt 글자 + 줄간격 200 hu = 1200 hu (약 4.2mm)
 const PHOTO_BLANK_VERT = 1000; // 빈 줄 문단 글자 높이 10pt
 const PHOTO_BLANK_SPACING = 200; // 빈 줄 문단 줄간격 10pt × 120%
@@ -69,10 +81,10 @@ export const getPhotoSheetLayoutBudget = () => {
     const blankBlock = PHOTO_BLANK_VERT + PHOTO_BLANK_SPACING;
     const photoBlock = PHOTO_MAX_H + PHOTO_IMAGE_NEXT;
     const captionBlock = PHOTO_CAPTION_PREV + PHOTO_CAPTION_VERT + PHOTO_CAPTION_SPACING + PHOTO_CAPTION_NEXT;
-    // 한 쪽에 같은 날짜 사진 2장: (제목) + 날짜 + 빈 줄 1(날짜↔사진) + 사진 2 + 캡션 2
-    const normalPage = dateBlock + blankBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
+    // 한 쪽에 같은 날짜 사진 2장: (제목) + 날짜 + 빈 줄 2(날짜↔사진, 캡션1↔사진2) + 사진 2 + 캡션 2
+    const normalPage = dateBlock + 2 * blankBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
     const firstPageSameDate = titleBlock + normalPage;
-    // 한 쪽에 날짜 2개(사진 1장씩): (제목) + 날짜 2 + 빈 줄 3(날짜↔사진 2 + 캡션↔다음 날짜 1) + 사진 2 + 캡션 2
+    // 한 쪽에 날짜 2개(사진 1장씩): (제목) + 날짜 2 + 빈 줄 3(날짜↔사진 2 + 캡션1↔날짜B 1) + 사진 2 + 캡션 2
     const twoDatesPage = 2 * dateBlock + 3 * blankBlock + PHOTO_PER_PAGE * photoBlock + PHOTO_PER_PAGE * captionBlock;
     const firstPage = titleBlock + twoDatesPage;
     const worstPage = Math.max(firstPage, firstPageSameDate, normalPage, twoDatesPage);
@@ -90,6 +102,10 @@ export const getPhotoSheetLayoutBudget = () => {
         limit: PHOTO_SHEET_BODY_LIMIT,
         headroom: PHOTO_SHEET_BODY_LIMIT - worstPage,
         fits: worstPage <= PHOTO_SHEET_BODY_LIMIT,
+        photoMaxW: PHOTO_MAX_W,
+        photoMaxH: PHOTO_MAX_H,
+        photoMaxWmm: Number((PHOTO_MAX_W / HWPUNIT_PER_MM).toFixed(2)),
+        photoMaxHmm: Number((PHOTO_MAX_H / HWPUNIT_PER_MM).toFixed(2)),
     };
 };
 
@@ -366,8 +382,9 @@ const buildParaPropertiesXml = () => (
     `<hh:paraProperties itemCnt="7">` +
     buildParaPrXml(0, 'LEFT') +
     buildParaPrXml(1, 'CENTER') +
-    // 2부 사진 페이지 전용 — 사진-캡션 사이 여백(next 280 + prev 200)과
-    // 캡션 아래 여백(next 700)을 두고, 한 쪽 예산(PHOTO_SHEET_BODY_LIMIT) 안에 2장씩 들어간다.
+    // 2부 사진 페이지 전용 — 사진-캡션 사이 여백(next 280 + prev 200)을 두고,
+    // 캡션 아래에는 빈 줄 문단(1200 hu)이 다음 사진과의 한 줄을 만든다.
+    // 한 쪽 예산(PHOTO_SHEET_BODY_LIMIT) 안에 2장씩 들어간다.
     buildParaPrXml(PHOTO_TITLE_PARA, 'CENTER', { lineSpacing: 130, next: PHOTO_TITLE_NEXT }) +
     buildParaPrXml(PHOTO_DATE_PARA, 'LEFT', { lineSpacing: 120, next: PHOTO_DATE_NEXT, keepWithNext: true }) +
     buildParaPrXml(PHOTO_IMAGE_PARA, 'CENTER', { lineSpacing: 100, next: PHOTO_IMAGE_NEXT, keepWithNext: true }) +
@@ -709,8 +726,8 @@ const buildPhotoParagraph = (alloc, entry, pageBreak = false) => {
     );
 };
 
-// 빈 줄 문단(엔터 1줄) — 날짜↔사진, 캡션↔같은 쪽의 다음 날짜 사이에 넣는다.
-// 실제 빈 <hp:p> 문단 1개라 한글에서 커서로 지우거나 줄여 보기 쉽다. 높이 1200 hu(약 12pt).
+// 빈 줄 문단(엔터 1줄) — 날짜↔사진, 캡션↔같은 쪽의 다음 사진(같은 날짜 포함)·다음 날짜 사이에 넣는다.
+// 실제 빈 <hp:p> 문단 1개라 한글에서 커서로 지우거나 줄여 보기 쉽다. 높이 1200 hu(약 4.2mm).
 const buildPhotoBlankParagraph = (alloc) => (
     `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_BLANK_PARA}" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">` +
     '<hp:run charPrIDRef="0"><hp:t/></hp:run>' +
@@ -731,6 +748,8 @@ const buildPhotoCaptionParagraph = (alloc, caption) => (
 //   · 그 사진 앞에 새 날짜 문단이 있으면 그 날짜 문단에,
 //   · 같은 날짜가 이어지면 그 사진 문단에
 // pageBreak="1"을 걸어 강제로 다음 쪽을 시작한다.
+// 빈 줄은 날짜 바로 아래(날짜↔사진)와, 같은 쪽에 다음 사진(같은 날짜든 다음 날짜든)이 이어지는
+// 캡션 바로 뒤에 넣는다. 쪽이 찬 사진의 캡션 뒤에는 넣지 않는다(다음 장은 새 쪽에서 시작).
 const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
     let xml = '';
     let photosOnPage = 0;
@@ -747,15 +766,11 @@ const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
 
         // 날짜 — 왼쪽 정렬, 날짜가 바뀔 때마다 한 줄. 바로 뒤 빈 줄을 거쳐 사진과 떨어지지 않게 keepWithNext.
         // 앞 쪽에 사진이 이미 2장 찼다면 날짜 문단에서 새 쪽을 시작한다(날짜만 남는 고아 줄 방지).
+        // 앞 사진 캡션 뒤의 빈 줄은 그 사진이 쪽의 마지막이었으면 이미 생략했으므로 여기서 따로 넣지 않는다.
         let datePageBreak = false;
         if (groupIndex > 0 && photosOnPage >= PHOTO_PER_PAGE) {
             datePageBreak = true;
             photosOnPage = 0;
-        }
-        // 이전 캡션 ↔ 같은 쪽의 다음 날짜 문단 사이: 빈 줄 1개
-        // (새 쪽을 시작하는 날짜라면 쪽 맨 위라서 빈 줄을 넣지 않는다)
-        if (groupIndex > 0 && !datePageBreak) {
-            xml += buildPhotoBlankParagraph(alloc);
         }
         xml +=
             `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_DATE_PARA}" styleIDRef="0" pageBreak="${datePageBreak ? '1' : '0'}" columnBreak="0" merged="0">` +
@@ -767,7 +782,7 @@ const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
         xml += buildPhotoBlankParagraph(alloc);
 
         // 사진 + 캡션 — 한 쪽에 2장까지만. 3번째 사진부터 새 쪽을 강제한다.
-        entries.forEach((entry) => {
+        entries.forEach((entry, entryIndex) => {
             let photoPageBreak = false;
             if (photosOnPage >= PHOTO_PER_PAGE) {
                 photoPageBreak = true;
@@ -776,6 +791,14 @@ const buildPhotoSheetXml = (dateGroups, alloc, titleText) => {
             xml += buildPhotoParagraph(alloc, entry, photoPageBreak);
             xml += buildPhotoCaptionParagraph(alloc, entry.caption);
             photosOnPage += 1;
+
+            // 캡션 ↔ 같은 쪽의 다음 사진: 같은 날짜의 다음 장이든 다음 날짜의 첫 장이든
+            // 무조건 빈 줄 1개를 넣는다. 쪽이 이미 2장으로 찼으면 넣지 않는다.
+            const hasMoreInGroup = entryIndex < entries.length - 1;
+            const hasNextGroup = groupIndex < dateGroups.length - 1;
+            if (photosOnPage < PHOTO_PER_PAGE && (hasMoreInGroup || hasNextGroup)) {
+                xml += buildPhotoBlankParagraph(alloc);
+            }
         });
     });
 
