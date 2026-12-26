@@ -1,11 +1,58 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { X, ImagePlus, Trash2, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { X, ImagePlus, Trash2, SlidersHorizontal, Info } from 'lucide-react';
 import {
     DEFAULT_PART2_TITLE,
     DEFAULT_PART3_TITLE,
     resolvePartTitles,
 } from '../utils/reportSettings';
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
+
+// 끌어다 놓은 파일이 전승사진으로 받을 이미지인지 (파일 선택 input 과 같은 기준)
+// OS 에 따라 type 이 비어 있을 수 있어 확장자도 함께 본다.
+const isHeritageImage = (file) =>
+    /^image\//i.test((file && file.type) || '') ||
+    /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i.test((file && file.name) || '');
+
+const dragHasFiles = (e) => {
+    const types = e.dataTransfer && e.dataTransfer.types;
+    if (!types) return false;
+    return Array.from(types).includes('Files');
+};
+
+// OS 가 type 을 비워 보낸 이미지 파일은 확장자로 MIME 을 채워 압축 단계까지 이어지게 한다
+const mimeFromName = (name) => {
+    const ext = /\.([a-z0-9]+)$/i.exec(name || '');
+    switch ((ext && ext[1].toLowerCase()) || '') {
+        case 'jpg':
+        case 'jpeg':
+            return 'image/jpeg';
+        case 'png':
+            return 'image/png';
+        case 'webp':
+            return 'image/webp';
+        case 'heic':
+            return 'image/heic';
+        case 'heif':
+            return 'image/heif';
+        case 'bmp':
+            return 'image/bmp';
+        case 'gif':
+            return 'image/gif';
+        default:
+            return '';
+    }
+};
+
+const asTypedFile = (file) => {
+    if (!file || file.type) return file;
+    const type = mimeFromName(file.name);
+    if (!type) return file;
+    try {
+        return new File([file], file.name, { type, lastModified: file.lastModified || Date.now() });
+    } catch {
+        return file;
+    }
+};
 
 const SettingsModal = ({
     settings,
@@ -21,6 +68,11 @@ const SettingsModal = ({
     const fileInputRef = useRef(null);
     const titles = resolvePartTitles(settings);
 
+    // 전승사진 드래그 앤 드랍(PC) — 자식 요소를 오갈 때 깜빡이지 않도록 깊이를 센다
+    const dragDepthRef = useRef(0);
+    const [isDragging, setIsDragging] = useState(false);
+    const [dropNotice, setDropNotice] = useState('');
+
     useEffect(() => {
         const onKey = (e) => {
             if (e.key === 'Escape') onClose();
@@ -28,6 +80,24 @@ const SettingsModal = ({
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [onClose]);
+
+    // 모달이 열려 있는 동안 전승사진 영역 밖에 사진을 잘못 놓아도
+    // 브라우저가 이미지 파일로 이동하지 않게 막는다.
+    useEffect(() => {
+        const blockFileDrop = (e) => {
+            if (dragHasFiles(e)) e.preventDefault();
+            if (e.type === 'drop') {
+                dragDepthRef.current = 0;
+                setIsDragging(false);
+            }
+        };
+        window.addEventListener('dragover', blockFileDrop);
+        window.addEventListener('drop', blockFileDrop);
+        return () => {
+            window.removeEventListener('dragover', blockFileDrop);
+            window.removeEventListener('drop', blockFileDrop);
+        };
+    }, []);
 
     // photos 는 이미 날짜순 정렬 상태 — 월별로 묶어서 보여준다
     const monthGroups = useMemo(() => {
@@ -47,8 +117,55 @@ const SettingsModal = ({
     const handleFileChange = (e) => {
         const files = Array.from(e.target.files || []);
         e.target.value = '';
-        if (files.length > 0) onAddFiles(files);
+        if (files.length > 0) {
+            setDropNotice('');
+            onAddFiles(files);
+        }
     };
+
+    const handleDragEnter = (e) => {
+        if (!dragHasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current += 1;
+        if (!isDragging) setIsDragging(true);
+    };
+
+    const handleDragOver = (e) => {
+        if (!dragHasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        if (!isDragging) setIsDragging(true);
+    };
+
+    const handleDragLeave = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setIsDragging(false);
+    };
+
+    const handleDrop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        dragDepthRef.current = 0;
+        setIsDragging(false);
+        const dropped = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        if (dropped.length === 0) return;
+        const images = dropped.filter(isHeritageImage).map(asTypedFile);
+        const skipped = dropped.length - images.length;
+        if (images.length > 0) onAddFiles(images);
+        if (skipped > 0 && images.length > 0) {
+            setDropNotice(`사진 ${images.length}장을 추가했어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`);
+        } else if (skipped > 0) {
+            setDropNotice(`이미지 파일만 추가할 수 있어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`);
+        } else {
+            setDropNotice('');
+        }
+    };
+
+    const openPicker = () => fileInputRef.current?.click();
 
     return (
         <div
@@ -123,8 +240,19 @@ const SettingsModal = ({
                         </p>
                     </section>
 
-                    {/* 전승사진 */}
-                    <section>
+                    {/* 전승사진 — PC에서는 사진 파일을 이 영역에 끌어다 놓아도 추가된다 */}
+                    <section
+                        data-heritage-section
+                        data-heritage-dropzone
+                        data-dragging={isDragging ? 'true' : 'false'}
+                        onDragEnter={handleDragEnter}
+                        onDragOver={handleDragOver}
+                        onDragLeave={handleDragLeave}
+                        onDrop={handleDrop}
+                        className={`relative rounded-2xl transition-all duration-150 ${
+                            isDragging ? 'bg-indigo-50/60 ring-2 ring-indigo-300' : ''
+                        }`}
+                    >
                         <div className="flex items-center justify-between mb-1">
                             <h4 className="text-xs font-bold text-slate-500 tracking-wide">전승사진</h4>
                             <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full" data-heritage-count>
@@ -149,7 +277,7 @@ const SettingsModal = ({
                             <button
                                 type="button"
                                 data-heritage-add
-                                onClick={() => fileInputRef.current?.click()}
+                                onClick={openPicker}
                                 className="flex-1 flex items-center justify-center gap-1.5 bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-semibold py-2.5 px-3 rounded-xl transition-all active:scale-[0.98] shadow-lg shadow-indigo-500/20"
                             >
                                 <ImagePlus size={16} strokeWidth={1.9} />
@@ -159,13 +287,27 @@ const SettingsModal = ({
                                 <button
                                     type="button"
                                     data-heritage-clear
-                                    onClick={onClearPhotos}
+                                    onClick={() => {
+                                        setDropNotice('');
+                                        onClearPhotos();
+                                    }}
                                     className="text-xs font-semibold text-slate-500 hover:text-red-500 hover:bg-red-50 px-3 py-2.5 rounded-xl transition-colors"
                                 >
                                     전체 비우기
                                 </button>
                             )}
                         </div>
+
+                        {dropNotice && (
+                            <p
+                                role="status"
+                                data-heritage-drop-notice
+                                className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700"
+                            >
+                                <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                <span>{dropNotice}</span>
+                            </p>
+                        )}
 
                         {processing > 0 && (
                             <p data-heritage-processing className="mt-2.5 text-[11px] font-medium text-indigo-500">
@@ -174,12 +316,24 @@ const SettingsModal = ({
                         )}
 
                         {photos.length === 0 ? (
-                            <div className="mt-3 rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center">
-                                <p className="text-xs font-medium text-slate-400">아직 전승사진이 없습니다.</p>
-                                <p className="text-[11px] text-slate-400 mt-1">사진을 고르면 촬영날짜 순으로 정리됩니다.</p>
-                            </div>
+                            <button
+                                type="button"
+                                data-heritage-empty
+                                onClick={openPicker}
+                                className="mt-3 w-full rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center transition-colors hover:border-indigo-200 hover:bg-indigo-50/40 active:scale-[0.99]"
+                            >
+                                <span className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-indigo-500">
+                                    <ImagePlus size={16} strokeWidth={1.9} />
+                                </span>
+                                <span className="block text-xs font-semibold text-slate-500">사진을 끌어다 놓거나 클릭해서 선택하세요</span>
+                                <span className="mt-1 block text-[11px] text-slate-400">아직 전승사진이 없습니다. 촬영날짜 순으로 정리됩니다.</span>
+                            </button>
                         ) : (
-                            <div className="mt-4 space-y-4" data-heritage-list>
+                            <>
+                            <p data-heritage-drop-hint className="mt-2 text-center text-[11px] text-slate-400">
+                                PC에서는 사진을 이 영역에 끌어다 놓아도 더 추가됩니다.
+                            </p>
+                            <div className="mt-3 space-y-4" data-heritage-list>
                                 {monthGroups.map((group) => (
                                     <div key={group.month} data-heritage-month={group.month}>
                                         <div className="flex items-center justify-between px-1 mb-1.5">
@@ -244,6 +398,18 @@ const SettingsModal = ({
                                         </div>
                                     </div>
                                 ))}
+                            </div>
+                            </>
+                        )}
+
+                        {isDragging && (
+                            <div
+                                data-heritage-drag-overlay
+                                className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50 px-4 text-center"
+                            >
+                                <ImagePlus size={20} strokeWidth={1.9} className="text-indigo-500" />
+                                <span className="text-sm font-bold text-indigo-600">여기에 사진을 놓으세요</span>
+                                <span className="text-[11px] font-medium text-indigo-400">촬영날짜 순으로 정리해 추가합니다</span>
                             </div>
                         )}
                     </section>
