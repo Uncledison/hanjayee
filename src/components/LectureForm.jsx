@@ -4,12 +4,16 @@ import { useLecture } from '../context/useLecture';
 import { compressImage } from '../utils/imageCompress';
 import {
     FIXED_ATTENDEES,
+    INSTRUCTORS,
+    DEFAULT_INSTRUCTOR_NAMES,
+    isInstructor,
+    getInstructorRole,
     SCHOLARSHIP_STUDENTS,
     REGULAR_MEMBERS,
 } from '../utils/studentRoles';
 
 const DEFAULT_LOCATION = '가곡전수소';
-const CATEGORIES = ['교육', '전체모임', '전수발표회'];
+const CATEGORIES = ['교육', '전체모임', '전수발표회', '경연대회', '심사'];
 // 사진 대상: null = 단체 사진
 const GROUP_TARGET = '__group__';
 const GROUP_LABEL = '단체 사진';
@@ -71,7 +75,8 @@ const buildInitialForm = (existingLecture, selectedDate) => {
         locationCustom: '',
         category: '교육',
         categoryCustom: '',
-        attendees: [],
+        // 새 일정은 한자이(보유자)를 기본 선택한다. (김재락은 필요할 때만 체크)
+        attendees: [...DEFAULT_INSTRUCTOR_NAMES],
         customAttendees: '',
         content: '',
     };
@@ -183,7 +188,8 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
     const handleAttendeeClick = (name) => {
         const alreadySelected = formData.attendees.includes(name);
         handleAttendeeToggle(name);
-        if (captureMode === CAPTURE_MODE_INSTANT && !alreadySelected) {
+        // 강사(한자이·김재락)는 사람별 촬영 카드가 없으므로 '바로 촬영' 모드에서도 카메라를 열지 않는다.
+        if (captureMode === CAPTURE_MODE_INSTANT && !alreadySelected && !isInstructor(name)) {
             cameraInputRefs.current.get(name)?.click();
         }
     };
@@ -256,7 +262,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         setAddInput('');
 
         const isSingleName = names.length === 1 && !raw.includes(',');
-        if (captureMode === CAPTURE_MODE_INSTANT && isSingleName) {
+        if (captureMode === CAPTURE_MODE_INSTANT && isSingleName && !isInstructor(names[0])) {
             pendingNewTargetRef.current = names[0];
             newAttendeeCameraRef.current?.click(); // 같은 클릭 제스처 안에서 동기 호출
         }
@@ -338,29 +344,41 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
         return failed.length;
     };
 
-    // 숨김 파일 input은 이름 그리드의 모든 참석자 + 추가 참석자 + 단체를 하나씩 덮는다.
+    // 사진 대상: 학생(전수장학생·일반 회원·게스트)만. 강사(한자이·김재락)는 사람별 촬영 카드를 만들지 않는다.
+    const selectedStudents = sortedPeople.filter((name) => !isInstructor(name));
+
+    // 숨김 파일 input은 이름 그리드의 학생 참석자 + 추가 참석자 + 단체를 하나씩 덮는다. (강사 제외)
     const photoTargetOptions = [
-        ...Array.from(new Set([...FIXED_ATTENDEES, ...sortedPeople])).map((name) => ({
-            value: name,
-            label: name,
-        })),
+        ...Array.from(new Set([...FIXED_ATTENDEES, ...sortedPeople]))
+            .filter((name) => !isInstructor(name))
+            .map((name) => ({
+                value: name,
+                label: name,
+            })),
         { value: GROUP_TARGET, label: GROUP_LABEL },
     ];
-    // 사진 카드: 선택된 참석자(ㄱㄴㄷ) + 단체 사진
-    // · 선택된 참석자가 딱 1명이고 저장된·저장 대기 중인 단체 사진이 0장이면 '단체 사진' 카드는 숨긴다.
-    //   (참석자 0명=공연, 2명 이상, 단체 사진이 이미 1장 이상 있으면 기존처럼 보여 준다)
+    // 사진 카드: 선택된 학생 참석자(ㄱㄴㄷ) + 단체 사진
+    // · 강사(한자이·김재락)는 선택돼 있어도 사람별 사진 카드를 만들지 않는다. (참석자·1부 일정에는 그대로 남는다)
+    // · 선택된 학생이 딱 1명이고 저장된·저장 대기 중인 단체 사진이 0장이면 '단체 사진' 카드는 숨긴다.
+    //   (학생 0명=강사만/공연, 학생 2명 이상, 단체 사진이 이미 1장 이상 있으면 기존처럼 보여 준다)
     // · 삭제 예정(removedIds)인 기존 단체 사진도 세어서 카드를 유지한다 → 삭제 예정↔취소 토글을 계속 쓸 수 있다.
     const groupPhotoCount =
         existingPhotos.filter((p) => matchesTarget(GROUP_TARGET, p.attendee_name || '')).length +
         pendingPhotos.filter((p) => matchesTarget(GROUP_TARGET, p.attendeeName || '')).length;
-    const showGroupPhotoCard = sortedPeople.length !== 1 || groupPhotoCount > 0;
+    const showGroupPhotoCard = selectedStudents.length !== 1 || groupPhotoCount > 0;
+    // 예전 데이터에 강사 이름으로 저장된 사진이 있으면(선택된 강사에 한해) 확인·삭제만 할 수 있는 카드로 남긴다.
+    const legacyInstructorPhotoCards = sortedPeople
+        .filter((name) => isInstructor(name) && countForTarget(name) > 0)
+        .map((name) => ({ value: name, label: name, role: getInstructorRole(name), legacyOnly: true }));
     const photoCards = [
-        ...sortedPeople.map((name) => ({ value: name, label: name })),
+        ...selectedStudents.map((name) => ({ value: name, label: name })),
         ...(showGroupPhotoCard ? [{ value: GROUP_TARGET, label: GROUP_LABEL }] : []),
+        ...legacyInstructorPhotoCards,
     ];
 
-    // 참석자 명단 버튼 하나 — 전수장학생·일반 회원 두 묶음이 같은 모양을 쓴다.
-    const renderAttendeeButton = (name) => {
+    // 참석자 명단 버튼 하나 — 강사·전수장학생·일반 회원 묶음이 같은 모양을 쓴다.
+    // (강사 버튼에만 이름 옆에 작은 직함 힌트: 보유자 · 전승교육사)
+    const renderAttendeeButton = (name, role = '') => {
         const selected = formData.attendees.includes(name);
         // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 선택된 참석자에만 작은 카메라 표시
         const showPhotoBadge = selected && countForTarget(name) > 0;
@@ -369,15 +387,24 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                 key={name}
                 type="button"
                 data-attendee={name}
+                data-attendee-role={role || undefined}
                 data-has-photo={showPhotoBadge ? 'true' : 'false'}
                 aria-pressed={selected}
                 onClick={() => handleAttendeeClick(name)}
-                className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-0.5 min-w-0 ${selected
+                className={`py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-1 min-w-0 ${selected
                     ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
                     : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
                     }`}
             >
                 <span className="truncate">{name}</span>
+                {role && (
+                    <span
+                        data-attendee-role-hint
+                        className={`shrink-0 text-[9px] font-semibold leading-none px-1 py-0.5 rounded ${selected ? 'bg-white/20 text-indigo-100' : 'bg-slate-100 text-slate-500'}`}
+                    >
+                        {role}
+                    </span>
+                )}
                 {showPhotoBadge && (
                     <Camera size={11} data-photo-badge className={`shrink-0 ${selected ? 'text-indigo-200' : 'text-indigo-500'}`} />
                 )}
@@ -568,9 +595,18 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                     </span>
                                 </div>
                             </div>
-                            {/* 참석자 명단 — 위: 전수장학생 5명(ㄱㄴㄷ) / 아래: 일반 회원(ㄱㄴㄷ) */}
+                            {/* 참석자 명단 — 위: 강사 2명(보유자·전승교육사) / 가운데: 전수장학생 5명(ㄱㄴㄷ) / 아래: 일반 회원(ㄱㄴㄷ) */}
                             <div className="space-y-2">
-                                <div data-attendee-group="scholarship">
+                                <div data-attendee-group="instructor">
+                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                        <span className="text-[10px] font-semibold text-slate-400 tracking-wide">강사</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{INSTRUCTORS.length}명</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                        {INSTRUCTORS.map(({ name, role }) => renderAttendeeButton(name, role))}
+                                    </div>
+                                </div>
+                                <div data-attendee-group="scholarship" className="pt-2 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-1 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수장학생</span>
                                         <span className="text-[10px] font-medium text-slate-300 tabular-nums">{SCHOLARSHIP_STUDENTS.length}명</span>
@@ -623,7 +659,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                             <div className="flex items-center justify-between">
                                 <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-                                    <Camera size={13} /> 사진 · 선택된 참석자 ({sortedPeople.length})
+                                    <Camera size={13} /> 사진 · 선택된 참석자 ({selectedStudents.length})
                                 </label>
                                 <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
                                     {totalPhotoCount}장
@@ -640,9 +676,14 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                 </p>
                             ) : (
                                 <>
-                                    {sortedPeople.length === 0 && (
+                                    {selectedStudents.length === 0 && legacyInstructorPhotoCards.length === 0 && (
                                         <p className="text-[11px] text-slate-400">
                                             참석자를 선택하면 사람별 촬영 카드가 생겨요.
+                                        </p>
+                                    )}
+                                    {selectedStudents.length === 0 && legacyInstructorPhotoCards.length > 0 && (
+                                        <p className="text-[11px] text-slate-400">
+                                            강사는 사진 카드를 만들지 않아요. 예전에 저장된 사진만 보여 드려요.
                                         </p>
                                     )}
 
@@ -659,11 +700,15 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                                 <div
                                                     key={card.value}
                                                     data-photo-card={card.label}
+                                                    data-photo-card-legacy={card.legacyOnly ? 'true' : undefined}
                                                     className="rounded-xl border border-slate-200 bg-white px-2.5 py-2"
                                                 >
                                                     <div className="flex items-center justify-between gap-2">
                                                         <div className="min-w-0 flex items-center gap-1.5">
                                                             <span className="text-[13px] font-semibold text-slate-800 truncate">{card.label}</span>
+                                                            {card.role && (
+                                                                <span className="shrink-0 text-[9px] font-semibold text-slate-500 bg-slate-100 rounded px-1 py-0.5 leading-none">{card.role}</span>
+                                                            )}
                                                             {cardCount > 0 && (
                                                                 <span
                                                                     data-photo-count={cardCount}
@@ -673,6 +718,9 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                                                 </span>
                                                             )}
                                                         </div>
+                                                        {card.legacyOnly ? (
+                                                            <span className="shrink-0 text-[10px] font-medium text-slate-400">예전 사진</span>
+                                                        ) : (
                                                         <div className="flex items-center gap-1 shrink-0">
                                                             <button
                                                                 type="button"
@@ -691,6 +739,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null }) => {
                                                                 <ImagePlus size={12} /> 앨범
                                                             </button>
                                                         </div>
+                                                        )}
                                                     </div>
 
                                                     {hasAnyPhoto && (

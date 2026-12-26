@@ -117,6 +117,8 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [] }) => {
                                                     </span>
                                                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${getCategory(lecture) === '전수발표회' ? 'bg-purple-100 text-purple-600' :
                                                         getCategory(lecture) === '전체모임' ? 'bg-orange-100 text-orange-600' :
+                                                            getCategory(lecture) === '경연대회' ? 'bg-rose-100 text-rose-600' :
+                                                            getCategory(lecture) === '심사' ? 'bg-teal-100 text-teal-600' :
                                                             'bg-blue-100 text-blue-600'
                                                         }`}>
                                                         {getCategory(lecture)}
