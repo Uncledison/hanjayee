@@ -142,6 +142,10 @@ const AuthGate = ({ auth, children }) => {
                 <p data-auth-guidance className="mt-3 text-sm text-slate-600 leading-relaxed">
                     아직 허용 목록에 등록되지 않은 계정이에요. 위 카카오 회원번호를 관리자에게 전달해 주세요.
                 </p>
+                <p data-auth-admin-hint className="mt-1.5 text-[11px] leading-relaxed text-slate-400">
+                    관리자는 허용된 계정으로 로그인 → 내 계정/단체 설정 → 접근 잠금 · 허용 계정 에서 위
+                    번호를 추가할 수 있어요.
+                </p>
                 <div className="mt-5">
                     <LogoutButton onClick={() => auth && auth.signOut()} />
                 </div>
