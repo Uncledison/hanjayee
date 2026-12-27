@@ -337,7 +337,7 @@ const buildBorderFillXml = (id, { line = 'NONE', width = '0.1 mm', fill = null, 
 // 원본 한글 파일(실적보고서·계획서 / 명단)의 hh:borderFill 두께를 그대로 옮긴다.
 //   · 바깥 외곽선 0.6 mm 검정, 안쪽 선 0.12 mm, 머리글 칸은 회색 채움(#E0E0E0 / #F2F2F2)
 //   · 실적표 머리글 위 0.6 mm, 명단표 머리글 아래·구획선 0.5 mm
-//   · 2027 계획서 표는 좌우 0.12 mm 검정 · 안쪽 0.12 mm 회색(#787878) · 위 0.7 mm 회색 · 아래 0.7 mm #5D5D5D
+//   · 2027 계획서 표는 전체 외곽 사방 0.5 mm 검정 · 안쪽 0.12 mm 회색(#787878)
 const BF_IDS = {
     NONE: 1,
     NO_FILL: 2,
@@ -448,22 +448,24 @@ const buildBorderFillsXml = () => {
             sides: { left: black('0.12 mm'), right: black('0.6 mm'), top: black('0.12 mm'), bottom: black('0.6 mm') },
         },
 
-        // 14~20: 계획서 표 — 원본 bf8~16 (안쪽 0.12 mm 회색, 좌우 0.12 mm 검정, 위 0.7 mm 회색, 아래 0.7 mm #5D5D5D)
+        // 14~20: 계획서 표 — 전체 외곽 사방 0.5 mm 검정(사용자 지시로 두껍게), 안쪽 0.12 mm 회색(#787878)
+        //   · 외곽 네 변: PLAN_INFO_L(왼·위) / PLAN_INFO_M(위) / PLAN_INFO_R(오른·위) /
+        //     PLAN_LEFT(왼) / PLAN_RIGHT(오른) / PLAN_SUBMIT(왼·오른·아래)
         {
             id: BF_IDS.PLAN_INFO_L,
-            sides: { left: black('0.12 mm'), right: gray('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+            sides: { left: black('0.5 mm'), right: gray('0.12 mm'), top: black('0.5 mm'), bottom: gray('0.12 mm') },
         },
         {
             id: BF_IDS.PLAN_INFO_M,
-            sides: { left: gray('0.12 mm'), right: gray('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+            sides: { left: gray('0.12 mm'), right: gray('0.12 mm'), top: black('0.5 mm'), bottom: gray('0.12 mm') },
         },
         {
             id: BF_IDS.PLAN_INFO_R,
-            sides: { left: gray('0.12 mm'), right: black('0.12 mm'), top: gray('0.7 mm'), bottom: gray('0.12 mm') },
+            sides: { left: gray('0.12 mm'), right: black('0.5 mm'), top: black('0.5 mm'), bottom: gray('0.12 mm') },
         },
         {
             id: BF_IDS.PLAN_LEFT,
-            sides: { left: black('0.12 mm'), right: gray('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
+            sides: { left: black('0.5 mm'), right: gray('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
         },
         {
             id: BF_IDS.PLAN_INNER,
@@ -471,11 +473,11 @@ const buildBorderFillsXml = () => {
         },
         {
             id: BF_IDS.PLAN_RIGHT,
-            sides: { left: gray('0.12 mm'), right: black('0.12 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
+            sides: { left: gray('0.12 mm'), right: black('0.5 mm'), top: gray('0.12 mm'), bottom: gray('0.12 mm') },
         },
         {
             id: BF_IDS.PLAN_SUBMIT,
-            sides: { left: black('0.12 mm'), right: black('0.12 mm'), top: gray('0.12 mm'), bottom: bfSolid('0.7 mm', '#5D5D5D') },
+            sides: { left: black('0.5 mm'), right: black('0.5 mm'), top: gray('0.12 mm'), bottom: black('0.5 mm') },
         },
 
         // 21~34: 명단표 — 원본 bf6~17
@@ -1670,11 +1672,257 @@ const buildPlanSignaturePicXml = (signature = null) => {
     );
 };
 
+// 2부 · {year+1}년 전수교육 계획서 표의 레이아웃(행 높이·줄바꿈·글자 크기)을 HWPUNIT 그대로 계산한다.
+//   · buildPlanTableXml(실제 .hwpx)과 ReportPreviewModal 의 PlanPage(문서 작성 미리보기)가
+//     이 함수 하나를 같이 써서 표 높이·줄바꿈·글자 크기가 1:1 로 같다.
+//   · 1 px = 75 hu (96dpi 기준) → 미리보기는 hu × 96/7200 으로 px 로 바꾼다.
+export const HWPX_HU_PER_PX = 75;
+
+// 줄바꿈 시작 인덱스(getLineStarts) → 줄 문자열 배열 ('\n' 제거)
+const splitByLineStarts = (text, starts) => {
+    const s = String(text ?? '');
+    if (!s) return [''];
+    const out = [];
+    for (let i = 0; i < starts.length; i += 1) {
+        const from = starts[i];
+        const to = i + 1 < starts.length ? starts[i + 1] : s.length;
+        out.push(s.slice(from, to).replace(/\n$/, ''));
+    }
+    return out;
+};
+
+// 용지·여백 — 원본 secPr 수치 그대로.
+//   한글은 머리말 내용이 없어도 머리말 영역(header 4252) 높이만큼 띄우고 본문을 시작한다(한컴 도움말).
+//   → 본문 시작 = 위 여백(5668) + 머리말(4252) = 9920 hu (132.27px)
+const PLAN_PAGE_HU = {
+    width: 59528,
+    height: 84186,
+    marginLeft: 8504,
+    marginRight: 8504,
+    marginTop: 5668,
+    marginBottom: 4252,
+    header: 4252,
+    footer: 4252,
+    tableOutMargin: 283,
+};
+const PLAN_TITLE_VERTSIZE = 1600; // 제목 16pt 굵게 (charPr 2)
+const PLAN_TITLE_SPACING = 960; // 160% 줄간격
+const PLAN_TITLE_LINE_HEIGHT = PLAN_TITLE_VERTSIZE + PLAN_TITLE_SPACING; // 2560
+
+export const getPlanLayoutModel = (
+    months = [],
+    { planYear = null, reportDate = null, heritageTitle = '가 곡' } = {}
+) => {
+    const [, w1] = PLAN_COL_WIDTHS;
+    const planCellIndent = PLAN_TEXT_INDENT * 2;
+
+    // ── 월별 행 높이 ── 병합 구간(예: 1~3월, 4~8월, 11~12월)은 오른쪽 세부계획 칸 내용에 필요한
+    // 총 높이를 구간의 월 수(rowSpan)로 똑같이 나눠 모든 월 행에 같은 높이를 준다.
+    const monthRowOptions = {
+        fontScale: 1,
+        lineHeight: PLAN_BODY_LINE_HEIGHT,
+        marginX: PLAN_CELL_MARGIN_X,
+        indent: planCellIndent,
+    };
+    const baseMonthH = calcRowHeight(['12월'], [w1], monthRowOptions);
+    const groups = groupConsecutiveMonths(months).map((group) => {
+        const lines = splitByLineStarts(
+            group.text,
+            getLineStarts(group.text, PLAN_TEXT_WIDTH - planCellIndent, 1, PLAN_CELL_MARGIN_X)
+        );
+        const textH = Math.max(
+            MIN_ROW_HEIGHT,
+            lines.length * PLAN_BODY_LINE_HEIGHT + PLAN_CELL_MARGIN_Y * 2 + ROW_PADDING_Y
+        );
+        const totalH = Math.max(textH, group.count * baseMonthH);
+        return {
+            start: group.start,
+            count: group.count,
+            text: group.text,
+            lines,
+            textH,
+            totalH,
+            perRow: Math.ceil(totalH / group.count),
+        };
+    });
+    const rowHeights = new Array(12).fill(baseMonthH);
+    groups.forEach((group) => {
+        for (let k = 0; k < group.count; k += 1) rowHeights[group.start + k] = group.perRow;
+    });
+    const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
+
+    // ── 정보 머리글 행 높이 — 두 줄짜리 11pt(2860) / 10pt(2600) / 서명 칸 중 가장 큰 값 ──
+    const infoHeight =
+        Math.max(
+            PLAN_TABLE_HEADERS.info.length * PLAN_HEAD_LINE_HEIGHT,
+            PLAN_TABLE_HEADERS.owner.length * PLAN_BODY_LINE_HEIGHT,
+            PLAN_SIGN_LINE_HEIGHT
+        ) +
+        PLAN_CELL_MARGIN_Y * 2 +
+        ROW_PADDING_Y;
+
+    // ── 맨 마지막 병합 셀: 제출 문구(조례 문구 → 빈 줄 → 날짜(우측) → 빈 줄 → 대전광역시장 귀하) ──
+    const signName = formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '');
+    const signText = `${signName} (서명)`;
+    const planTitle = `대전광역시 무형유산 ${planYear}년 전수교육 계획서`;
+    const dateText = reportDate ? formatKoreanDate(reportDate) : '';
+    const submitText = ` 「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이\n${planYear}년도 전수교육 계획서를 제출합니다.`;
+    const submitParas = [
+        {
+            key: 'clause',
+            text: submitText,
+            lines: splitByLineStarts(
+                submitText,
+                getLineStarts(submitText, PLAN_TABLE_WIDTH - planCellIndent, 1, PLAN_SUBMIT_CELL_MARGIN_X)
+            ),
+            align: 'justify',
+            paraPr: PLAN_PARA_SUBMIT,
+            charPr: CHAR_PLAN_HEAD_11,
+            vertsize: PLAN_HEAD_VERTSIZE,
+            lineHeight: PLAN_HEAD_LINE_HEIGHT,
+            indent: planCellIndent,
+        },
+        {
+            key: 'blank9',
+            text: '',
+            lines: [''],
+            align: 'center',
+            paraPr: PLAN_PARA_CENTER,
+            charPr: 7,
+            vertsize: PLAN_DATE_VERTSIZE,
+            lineHeight: PLAN_DATE_LINE_HEIGHT,
+            indent: planCellIndent,
+        },
+        {
+            key: 'date',
+            text: dateText,
+            lines: [dateText],
+            align: 'right',
+            paraPr: PLAN_PARA_RIGHT,
+            charPr: 7,
+            vertsize: PLAN_DATE_VERTSIZE,
+            lineHeight: PLAN_DATE_LINE_HEIGHT,
+            indent: planCellIndent,
+        },
+        {
+            key: 'blank8',
+            text: '',
+            lines: [''],
+            align: 'justify',
+            paraPr: PLAN_PARA_BLANK8,
+            charPr: CHAR_PLAN_BLANK_8,
+            vertsize: PLAN_BLANK8_VERTSIZE,
+            lineHeight: PLAN_BLANK8_LINE_HEIGHT,
+            indent: PLAN_BLANK8_INDENT * 2,
+        },
+        {
+            key: 'mayor',
+            text: '대전광역시장 귀하',
+            lines: ['대전광역시장 귀하'],
+            align: 'left',
+            paraPr: PLAN_PARA_MAYOR,
+            charPr: CHAR_PLAN_MAYOR_13,
+            vertsize: PLAN_MAYOR_VERTSIZE,
+            lineHeight: PLAN_MAYOR_LINE_HEIGHT,
+            indent: PLAN_MAYOR_INDENT * 2,
+        },
+    ];
+    const submitHeight =
+        submitParas.reduce((sum, para) => sum + Math.max(1, para.lines.length) * para.lineHeight, 0) +
+        PLAN_CELL_MARGIN_Y * 2 +
+        ROW_PADDING_Y;
+
+    const tableHeight = infoHeight + monthsTotalH + submitHeight;
+    const bodyTop = PLAN_PAGE_HU.marginTop + PLAN_PAGE_HU.header;
+
+    return {
+        page: PLAN_PAGE_HU,
+        body: {
+            left: PLAN_PAGE_HU.marginLeft,
+            top: bodyTop,
+            width: PLAN_PAGE_HU.width - PLAN_PAGE_HU.marginLeft - PLAN_PAGE_HU.marginRight,
+        },
+        title: {
+            text: planTitle,
+            align: 'center',
+            vertsize: PLAN_TITLE_VERTSIZE,
+            lineHeight: PLAN_TITLE_LINE_HEIGHT,
+        },
+        table: {
+            left: PLAN_PAGE_HU.marginLeft + PLAN_PAGE_HU.tableOutMargin,
+            top: bodyTop + PLAN_TITLE_LINE_HEIGHT,
+            width: PLAN_TABLE_WIDTH,
+            colWidths: PLAN_COL_WIDTHS,
+            infoHeight,
+            rowHeights,
+            monthsTotalH,
+            submitHeight,
+            height: tableHeight,
+        },
+        info: {
+            header: {
+                lines: [...PLAN_TABLE_HEADERS.info],
+                align: 'center',
+                vertsize: PLAN_HEAD_VERTSIZE,
+                lineHeight: PLAN_HEAD_LINE_HEIGHT,
+            },
+            heritage: {
+                text: heritageTitle,
+                align: 'center',
+                vertsize: PLAN_HEAD_VERTSIZE,
+                lineHeight: PLAN_HEAD_LINE_HEIGHT,
+            },
+            owner: {
+                lines: [...PLAN_TABLE_HEADERS.owner],
+                align: 'center',
+                vertsize: PLAN_BODY_VERTSIZE,
+                lineHeight: PLAN_BODY_LINE_HEIGHT,
+            },
+            sign: {
+                lines: [signText],
+                align: 'right',
+                vertsize: PLAN_SIGN_VERTSIZE,
+                lineHeight: PLAN_SIGN_LINE_HEIGHT,
+            },
+            detail: {
+                lines: PLAN_TABLE_HEADERS.detail.split('\n'),
+                align: 'center',
+                vertsize: PLAN_HEAD_VERTSIZE,
+                lineHeight: PLAN_HEAD_LINE_HEIGHT,
+            },
+        },
+        month: { align: 'center', vertsize: PLAN_BODY_VERTSIZE, lineHeight: PLAN_BODY_LINE_HEIGHT },
+        bodyText: {
+            align: 'justify',
+            vertsize: PLAN_BODY_VERTSIZE,
+            lineHeight: PLAN_BODY_LINE_HEIGHT,
+            letterSpacing: -3, // charPr 9 자간 -3%
+        },
+        groups,
+        submitParas,
+        insets: {
+            cellMarginX: PLAN_CELL_MARGIN_X,
+            cellMarginY: PLAN_CELL_MARGIN_Y,
+            submitCellMarginX: PLAN_SUBMIT_CELL_MARGIN_X,
+            para: planCellIndent,
+        },
+        // 서명 그림 — 종이(PAPER) 기준 절대 좌표(원본 수치 그대로)
+        signature: {
+            horzOffset: SIGNATURE_HORZ_OFFSET,
+            vertOffset: SIGNATURE_VERT_OFFSET,
+            width: SIGNATURE_W,
+            height: SIGNATURE_H,
+        },
+    };
+};
+
 // 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
 const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, signature = null }) => {
+    const layout = getPlanLayoutModel(months, { planYear, reportDate, heritageTitle });
     const [w0, w1, w2, w3, w4] = PLAN_COL_WIDTHS;
     // hasMargin="1" — 셀마다 지정한 hp:cellMargin(141 · 하단 제출 행 567)을 쓴다(hasMargin="0"이면 표 inMargin 로 떨어진다)
     const planCellMargins = { cellMarginX: PLAN_CELL_MARGIN_X, cellMarginY: PLAN_CELL_MARGIN_Y, hasMargin: true };
+    const planIndent = PLAN_TEXT_INDENT * 2;
 
     // 머리글 칸 — 원본처럼 두 줄(「무형유산 / 명    칭」, 「보유자명/ / 전승교육사명」)
     const infoHeadParas = (lines, charPrIDRef, vertsize, lineHeight) =>
@@ -1684,115 +1932,34 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
             charPrIDRef,
             vertsize,
             lineHeight,
-            indent: PLAN_TEXT_INDENT * 2,
+            indent: planIndent,
         }));
 
     // 서명 칸 — 서명 이미지가 있든 없든 원본처럼 「한 자 이 (서명)」 14pt 우측 정렬 글자를 둔다.
     // 서명 그림은 이 글자 뒤에 떠 있는 그림(BEHIND_TEXT)이라 글자가 그대로 보인다.
-    const signName = formatSpacedName((INSTRUCTORS[0] && INSTRUCTORS[0].name) || '');
-    const signParagraphs = [
-        {
-            text: `${signName} (서명)`,
-            paraPrIDRef: PLAN_PARA_RIGHT,
-            charPrIDRef: CHAR_PLAN_SIGN_14,
-            vertsize: PLAN_SIGN_VERTSIZE,
-            lineHeight: PLAN_SIGN_LINE_HEIGHT,
-            indent: PLAN_TEXT_INDENT * 2,
-        },
-    ];
-    const signCellHeight = PLAN_SIGN_LINE_HEIGHT;
+    const signParagraphs = layout.info.sign.lines.map((text) => ({
+        text,
+        paraPrIDRef: PLAN_PARA_RIGHT,
+        charPrIDRef: CHAR_PLAN_SIGN_14,
+        vertsize: PLAN_SIGN_VERTSIZE,
+        lineHeight: PLAN_SIGN_LINE_HEIGHT,
+        indent: planIndent,
+    }));
 
-    // 정보표 머리글 행 높이 — 두 줄짜리 11pt(2860) / 10pt(2600) / 서명 칸 중 가장 큰 값
-    const infoHeight =
-        Math.max(
-            PLAN_TABLE_HEADERS.info.length * PLAN_HEAD_LINE_HEIGHT,
-            PLAN_TABLE_HEADERS.owner.length * PLAN_BODY_LINE_HEIGHT,
-            signCellHeight
-        ) +
-        PLAN_CELL_MARGIN_Y * 2 +
-        ROW_PADDING_Y;
-
-    // ── 월별 행 높이 ────────────────────────────────────────────────────────
-    // 병합 구간(예: 1~3월, 4~8월, 11~12월)은 오른쪽 세부계획 칸 내용에 필요한 총 높이를
-    // 구간의 월 수(rowSpan)로 똑같이 나눠 모든 월 행에 같은 높이를 준다.
-    // 10pt · 줄간격 130%(1300hu) · 왼쪽 300 기준으로 다시 계산한다.
-    const monthRowOptions = {
-        fontScale: 1,
-        lineHeight: PLAN_BODY_LINE_HEIGHT,
-        marginX: PLAN_CELL_MARGIN_X,
-        indent: PLAN_TEXT_INDENT * 2,
-    };
-    const baseMonthH = calcRowHeight(['12월'], [w1], monthRowOptions);
-    const groups = groupConsecutiveMonths(months);
-    const rowHeights = new Array(12).fill(baseMonthH);
-    groups.forEach((group) => {
-        const textH = calcRowHeight([group.text], [PLAN_TEXT_WIDTH], monthRowOptions);
-        const totalH = Math.max(textH, group.count * baseMonthH);
-        const perRow = Math.ceil(totalH / group.count);
-        for (let k = 0; k < group.count; k += 1) rowHeights[group.start + k] = perRow;
-    });
-    const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
-
-    // ── 맨 마지막 병합 셀: 제출 문구(조례 문구 → 빈 줄 → 날짜(우측) → 빈 줄 → 대전광역시장 귀하) ──
-    // 원본 2부 14~16행(조례 11pt / 날짜 9pt / 귀하 13pt)을 하나의 병합 셀 안에 같은 서식으로 담는다.
-    // 조례 문구는 원본처럼 첫 줄 앞에 공백이 있고 왼쪽 300 들여쓰기를 한다(첫 줄 들여쓰기).
-    const submitText = ` 「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이\n${planYear}년도 전수교육 계획서를 제출합니다.`;
-    const submitParas = [
-        {
-            text: submitText,
-            paraPrIDRef: PLAN_PARA_SUBMIT,
-            charPrIDRef: CHAR_PLAN_HEAD_11,
-            vertsize: PLAN_HEAD_VERTSIZE,
-            lineHeight: PLAN_HEAD_LINE_HEIGHT,
-            indent: PLAN_TEXT_INDENT * 2,
-        },
-        {
-            text: '',
-            paraPrIDRef: PLAN_PARA_CENTER,
-            charPrIDRef: 7,
-            vertsize: PLAN_DATE_VERTSIZE,
-            lineHeight: PLAN_DATE_LINE_HEIGHT,
-            indent: PLAN_TEXT_INDENT * 2,
-        },
-        {
-            text: formatKoreanDate(reportDate),
-            paraPrIDRef: PLAN_PARA_RIGHT,
-            charPrIDRef: 7,
-            vertsize: PLAN_DATE_VERTSIZE,
-            lineHeight: PLAN_DATE_LINE_HEIGHT,
-            indent: PLAN_TEXT_INDENT * 2,
-        },
-        {
-            text: '',
-            paraPrIDRef: PLAN_PARA_BLANK8,
-            charPrIDRef: CHAR_PLAN_BLANK_8,
-            vertsize: PLAN_BLANK8_VERTSIZE,
-            lineHeight: PLAN_BLANK8_LINE_HEIGHT,
-            indent: PLAN_BLANK8_INDENT * 2,
-        },
-        {
-            text: '대전광역시장 귀하',
-            paraPrIDRef: PLAN_PARA_MAYOR,
-            charPrIDRef: CHAR_PLAN_MAYOR_13,
-            vertsize: PLAN_MAYOR_VERTSIZE,
-            lineHeight: PLAN_MAYOR_LINE_HEIGHT,
-            indent: PLAN_MAYOR_INDENT * 2,
-        },
-    ];
-    const submitHeight =
-        submitParas.reduce((sum, para) => {
-            const lines = countWrappedLines(
-                para.text,
-                PLAN_TABLE_WIDTH - para.indent,
-                1,
-                PLAN_SUBMIT_CELL_MARGIN_X
-            );
-            return sum + Math.max(1, lines) * para.lineHeight;
-        }, 0) +
-        PLAN_CELL_MARGIN_Y * 2 +
-        ROW_PADDING_Y;
-
-    const tableHeight = infoHeight + monthsTotalH + submitHeight;
+    const infoHeight = layout.table.infoHeight;
+    const rowHeights = layout.table.rowHeights;
+    const groups = layout.groups;
+    const monthsTotalH = layout.table.monthsTotalH;
+    const submitParas = layout.submitParas.map((para) => ({
+        text: para.text,
+        paraPrIDRef: para.paraPr,
+        charPrIDRef: para.charPr,
+        vertsize: para.vertsize,
+        lineHeight: para.lineHeight,
+        indent: para.indent,
+    }));
+    const submitHeight = layout.table.submitHeight;
+    const tableHeight = layout.table.height;
     const totalRows = 1 + 12 + 1;
 
     const rowsXml = [];
@@ -1825,7 +1992,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                             charPrIDRef: CHAR_PLAN_HEAD_11,
                             vertsize: PLAN_HEAD_VERTSIZE,
                             lineHeight: PLAN_HEAD_LINE_HEIGHT,
-                            indent: PLAN_TEXT_INDENT * 2,
+                            indent: planIndent,
                         },
                     ],
                     colAddr: 2,
@@ -1874,7 +2041,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                             charPrIDRef: CHAR_PLAN_HEAD_11,
                             vertsize: PLAN_HEAD_VERTSIZE,
                             lineHeight: PLAN_HEAD_LINE_HEIGHT,
-                            indent: PLAN_TEXT_INDENT * 2,
+                            indent: planIndent,
                         },
                     ],
                     colAddr: 0,
@@ -1897,7 +2064,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                         charPrIDRef: 0,
                         vertsize: PLAN_BODY_VERTSIZE,
                         lineHeight: PLAN_BODY_LINE_HEIGHT,
-                        indent: PLAN_TEXT_INDENT * 2,
+                        indent: planIndent,
                     },
                 ],
                 colAddr: 1,
@@ -1921,7 +2088,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                             charPrIDRef: CHAR_PLAN_BODY,
                             vertsize: PLAN_BODY_VERTSIZE,
                             lineHeight: PLAN_BODY_LINE_HEIGHT,
-                            indent: PLAN_TEXT_INDENT * 2,
+                            indent: planIndent,
                         },
                     ],
                     colAddr: 2,
@@ -1971,7 +2138,6 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
             '</hp:tbl>',
     };
 };
-
 // 1부 머리 정보표 — 원본 1부처럼 「무형유산 명칭 : 가 곡」 다음 줄에 「보유자명/전승교육사명 :」 과
 //   두 이름(「한 자 이 보유자」 / 「김 재 락 전승교육사」)이 세로로 같은 x 위치에서 시작한다.
 //   무테두리 2열 1행 표: 왼쪽 칸 = 라벨, 오른쪽 칸 = 이름 두 줄(문단 2개).

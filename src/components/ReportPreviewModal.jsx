@@ -27,7 +27,9 @@ import {
     downloadHwpxFile,
     downloadPhotosHwpxFile,
     downloadRosterHwpxFile,
+    getPlanLayoutModel,
     getReportYear,
+    HWPX_HU_PER_PX,
 } from '../utils/hwpxGenerator';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { resolvePlanSettings, resolveSubmissionDate, resolveOrganizationName } from '../utils/reportSettings';
@@ -52,12 +54,7 @@ const A4_PAD_X = 113; // 30mm 좌우 여백
 const A4_PAD_TOP = 76;
 const A4_PAD_BOTTOM = 57;
 
-// 2부 계획서 서명 — 미리보기에서는 「한 자 이 (서명)」 글자 상자 정중앙 뒤에 서명이 자연스럽게 겹치도록
-// 글자 상자 기준으로 가운데 맞춤한다. 크기는 hwpxGenerator 의 서명 상자(68.91×37.68pt)와 같은 비율.
-// (실물 .hwpx 의 기본 좌표 46301 / 12310 은 hwpxGenerator.js 에서 그대로 보존한다)
-const PT_TO_PX = 96 / 72;
-const SIG_BOX_W = 68.91 * PT_TO_PX;
-const SIG_BOX_H = 37.68 * PT_TO_PX;
+// 2부 계획서 서명 상자는 hwpxGenerator.getPlanLayoutModel 이 준다(실제 .hwpx 와 같은 좌표 46301 / 12310).
 
 const TABS = [
     { key: 'report', label: '실적·계획' },
@@ -612,243 +609,314 @@ const ReportPages = ({ model, editor = null }) => {
 };
 
 // ───────────────────── 2부 계획서 페이지 ─────────────────────
+// 실제 .hwpx(hwpxGenerator.js)와 **같은 레이아웃 모델**(getPlanLayoutModel)을 그대로 쓰고,
+// HWPUNIT(1/7200in)을 96dpi px 로 바꿔(1 hu = 1/75 px) 그린다. → .hwpx 와 1:1 일치:
+//   · 표 전체 외곽 테두리 0.5mm 검정(#000000), 안쪽 선 0.12mm 회색(#787878)
+//   · 글자 크기 — 제목 16pt 굵게 · 머리글 11pt · 본문/월 10pt(자간 -3%) ·
+//     「한 자 이 (서명)」 14pt 우측 정렬 · 하단 조례 문구 11pt · 날짜 9pt · 「대전광역시장 귀하」 13pt
+//   · 서명 그림 — 종이 절대 좌표 horzOffset 46301 · vertOffset 12310, 크기 6891×3768 hu
+//     (글자보다 위에 그려 글자 뒤에 깔린다 — .hwpx 의 BEHIND_TEXT)
+//   · 줄바꿈·행 높이 — .hwpx 에 저장된 줄바꿈(getLineStarts)과 같은 줄을 그대로 그린다.
+const HU_TO_PX = 1 / HWPX_HU_PER_PX;
+const huPx = (hu) => hu * HU_TO_PX;
+// 표 외곽 0.5mm(1.89px) — 브라우저는 화면(dpr 1)에서 테두리 두께를 정수 px 로 그려서 0.5mm 가 1px 로 깎인다.
+// 그래서 화면에서도 .hwpx 와 똑같이 두껍게 보이도록 2px 검정으로 그린다(인쇄는 2px 그대로).
+const PLAN_OUTER_LINE = '2px solid #000000';
+const PLAN_OUTER_INSET = 1; // 선 두께의 절반 → 선 중심이 표 경계에 온다
+const PLAN_INNER_LINE = '0.12mm solid #787878';
+const PLAN_FONT_FAMILY = "'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
 
-const SignatureField = ({ src, customSize }) => {
-    // 기본 서명은 HWPX 와 같은 상자 크기로, 커스텀 서명은 비율을 지켜 상자 안 가운데 — 둘 다 글자 정중앙에 겹친다
-    let w = SIG_BOX_W;
-    let h = SIG_BOX_H;
-    if (customSize && customSize.width && customSize.height) {
-        const fit = Math.min(SIG_BOX_W / customSize.width, SIG_BOX_H / customSize.height);
-        w = customSize.width * fit;
-        h = customSize.height * fit;
-    }
-    return (
-        <img
-            src={src}
-            alt=""
-            aria-hidden="true"
-            draggable="false"
-            data-plan-signature
-            style={{
-                position: 'absolute',
-                left: '50%',
-                top: '50%',
-                marginLeft: -w / 2,
-                marginTop: -h / 2,
-                width: w,
-                height: h,
-                objectFit: 'fill',
-                zIndex: 0,
-                pointerEvents: 'none',
-                userSelect: 'none',
-            }}
-        />
-    );
-};
-
-// 2부 계획서 표 — CSS grid 로 그린다(테이블 고정틀에서 행·열 병합이 꼬이는 문제를 피하고,
-//   HWPX 계획서 표와 같은 열 비율 15.59 / 12.42 / 21.3 / 21.3 / 29.39% 를 그대로 쓴다)
-const PLAN_LINE = '1px solid #2c3436';
-const planCell = (extra = {}) => ({
-    borderRight: PLAN_LINE,
-    borderBottom: PLAN_LINE,
-    padding: '4px 6px',
-    minWidth: 0,
-    boxSizing: 'border-box',
-    ...extra,
+// 계획서 글자 한 벌 — { vertsize, lineHeight(HWPUNIT), align }
+const planType = ({ vertsize, lineHeight, align, letterSpacing = 0 }) => ({
+    fontSize: huPx(vertsize),
+    lineHeight: `${huPx(lineHeight)}px`,
+    textAlign: align,
+    fontWeight: 400,
+    color: '#000000',
+    letterSpacing: letterSpacing ? `${letterSpacing / 100}em` : undefined,
 });
 
-const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null }) => {
-    const groups = useMemo(() => {
-        const out = [];
-        (model.plan.months || []).forEach((text, idx) => {
-            const last = out[out.length - 1];
-            if (last && last.text === text) last.count += 1;
-            else out.push({ start: idx, count: 1, text });
-        });
-        return out;
-    }, [model.plan.months]);
-    const signName = formatSpacedName(INSTRUCTORS[0]?.name || '');
-    const headCell = (extra = {}) =>
-        planCell({
-            background: '#ececec',
-            textAlign: 'center',
-            fontWeight: 700,
-            fontSize: 13,
-            lineHeight: 1.5,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            ...extra,
-        });
+const PlanLine = ({ text, style, insetLeft = 0, insetRight = 0 }) => (
+    <div
+        style={{
+            ...style,
+            display: 'block',
+            whiteSpace: 'pre',
+            paddingLeft: huPx(insetLeft),
+            paddingRight: huPx(insetRight),
+        }}
+    >
+        {text || '\u00a0'}
+    </div>
+);
+
+const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pageNumber = null }) => {
+    const layout = useMemo(
+        () =>
+            getPlanLayoutModel(model.plan.months || [], {
+                planYear: model.nextYear,
+                reportDate: model.reportDate,
+                heritageTitle: model.heritageTitle,
+            }),
+        [model]
+    );
+    const { page, body, title, table, info, month, bodyText, groups, submitParas, insets, signature } = layout;
+
+    // 서명 상자 — 기본 서명은 원본 수치 그대로, 설정에서 올린 서명은 같은 상자 안에 비율을 지켜 가운데
+    // (hwpxGenerator.computeCustomSignatureGeometry 와 같은 계산)
+    let sig = { left: signature.horzOffset, top: signature.vertOffset, width: signature.width, height: signature.height };
+    if (customSize && customSize.width && customSize.height) {
+        const fit = Math.min(signature.width / customSize.width, signature.height / customSize.height);
+        const w = Math.max(1, Math.round(customSize.width * fit));
+        const h = Math.max(1, Math.round(customSize.height * fit));
+        sig = {
+            left: Math.round(signature.horzOffset + signature.width / 2 - w / 2),
+            top: Math.round(signature.vertOffset + signature.height / 2 - h / 2),
+            width: w,
+            height: h,
+        };
+    }
+
+    const titleStyle = planType(title);
+    const head11 = planType(info.header);
+    const owner10 = planType(info.owner);
+    const sign14 = planType(info.sign);
+    const detail11 = planType(info.detail);
+    const monthStyle = planType(month);
+    const bodyStyle = planType(bodyText);
+    const lineBottom = PLAN_INNER_LINE;
+
+    // 셀 하나 — 안쪽 여백(cellMargin) + 문단 좌우 여백(para inset)을 .hwpx 와 같은 px 로 준다.
+    const cellStyle = ({ gridColumn, gridRow, borderRight = true, borderBottom = true, marginX = insets.cellMarginX, extra = null }) => ({
+        gridColumn,
+        gridRow,
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        minWidth: 0,
+        boxSizing: 'border-box',
+        padding: `${huPx(insets.cellMarginY)}px ${huPx(marginX)}px`,
+        borderRight: borderRight ? lineBottom : 'none',
+        borderBottom: borderBottom ? lineBottom : 'none',
+        ...extra,
+    });
+    const halfPara = (indent) => ({ left: indent / 2, right: indent / 2 });
+    const paraHalf = halfPara(insets.para);
 
     return (
         <A4Page
             pageKey="plan-1"
-            style={{ padding: `${A4_PAD_TOP}px ${A4_PAD_X}px ${A4_PAD_BOTTOM}px` }}
+            style={{ padding: 0, fontFamily: PLAN_FONT_FAMILY, color: '#000000' }}
         >
-            <h1 style={{ fontSize: 21, fontWeight: 800, textAlign: 'center', marginBottom: 78 }}>
-                {model.planTitle}
-            </h1>
+            {/* 서명 그림 — .hwpx 의 <hp:pic> (종이 절대 좌표 · 글 뒤로 BEHIND_TEXT) */}
+            {signatureSrc && (
+                <img
+                    src={signatureSrc}
+                    alt=""
+                    aria-hidden="true"
+                    draggable="false"
+                    data-plan-signature
+                    style={{
+                        position: 'absolute',
+                        left: huPx(sig.left),
+                        top: huPx(sig.top),
+                        width: huPx(sig.width),
+                        height: huPx(sig.height),
+                        objectFit: 'fill',
+                        zIndex: 0,
+                        pointerEvents: 'none',
+                        userSelect: 'none',
+                    }}
+                />
+            )}
+
+            {/* 제목 — 16pt 굵게 가운데, 본문 시작(위 여백 + 머리말 영역)에서 */}
+            <div
+                data-plan-title
+                style={{
+                    position: 'absolute',
+                    left: huPx(body.left),
+                    top: huPx(body.top),
+                    width: huPx(body.width),
+                    ...titleStyle,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                    margin: 0,
+                }}
+            >
+                {title.text}
+            </div>
+
+            {/* 표 — 실제 .hwpx 표와 같은 열 너비·행 높이·글자 크기 */}
             <div
                 data-plan-table
                 style={{
+                    position: 'absolute',
+                    left: huPx(table.left),
+                    top: huPx(table.top),
+                    width: huPx(table.width),
+                    height: huPx(table.height),
                     display: 'grid',
-                    gridTemplateColumns: '15.59% 12.42% 21.3% 21.3% 29.39%',
-                    border: PLAN_LINE,
+                    gridTemplateColumns: table.colWidths.map((w) => `${huPx(w)}px`).join(' '),
+                    gridTemplateRows: [table.infoHeight, ...table.rowHeights, table.submitHeight]
+                        .map((h) => `${huPx(h)}px`)
+                        .join(' '),
+                    boxSizing: 'border-box',
                 }}
             >
-                {/* 정보 머리글 행 (1행) */}
-                <div style={headCell({ gridColumn: '1 / span 2', gridRow: 1 })}>
-                    무형유산
-                    <br />
-                    명&nbsp;&nbsp;&nbsp;&nbsp;칭
+                {/* ── 정보 머리글 행 (1행) ── */}
+                <div style={cellStyle({ gridColumn: '1 / span 2', gridRow: 1 })}>
+                    {info.header.lines.map((line, i) => (
+                        <PlanLine key={i} text={line} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                    ))}
                 </div>
-                <div style={headCell({ gridColumn: 3, gridRow: 1 })}>{model.heritageTitle}</div>
-                <div style={headCell({ gridColumn: 4, gridRow: 1, fontSize: 11.5, lineHeight: 1.4 })}>
-                    보유자명/
-                    <br />
-                    전승교육사명
+                <div style={cellStyle({ gridColumn: 3, gridRow: 1 })}>
+                    <PlanLine text={info.heritage.text} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                </div>
+                <div style={cellStyle({ gridColumn: 4, gridRow: 1 })}>
+                    {info.owner.lines.map((line, i) => (
+                        <PlanLine key={i} text={line} style={owner10} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                    ))}
                 </div>
                 <div
                     data-plan-sign-cell
-                    style={headCell({
+                    style={cellStyle({
                         gridColumn: 5,
                         gridRow: 1,
-                        position: 'relative',
-                        overflow: 'visible',
-                        borderRight: 'none',
-                        paddingRight: 6,
-                        justifyContent: 'flex-end',
+                        borderRight: false,
+                        extra: { position: 'relative', overflow: 'visible', zIndex: 1 },
                     })}
                 >
-                    <span
-                        data-plan-sign-text
-                        style={{
-                            position: 'relative',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                        }}
+                    {info.sign.lines.map((line, i) => (
+                        <div key={i} style={{ ...sign14, whiteSpace: 'pre', paddingLeft: huPx(paraHalf.left), paddingRight: huPx(paraHalf.right) }}>
+                            <span data-plan-sign-text>{line}</span>
+                        </div>
+                    ))}
+                </div>
+
+                {/* ── 왼쪽 세로 머리글 (2~13행 = 12개월) ── */}
+                <div style={cellStyle({ gridColumn: 1, gridRow: '2 / span 12' })}>
+                    {info.detail.lines.map((line, i) => (
+                        <PlanLine key={i} text={line} style={detail11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                    ))}
+                </div>
+
+                {/* ── 월별 구간: 월 칸(2열) + 세부계획(3~5열 병합) ── */}
+                {Array.from({ length: 12 }, (_, i) => (
+                    <div key={`m-${i}`} style={cellStyle({ gridColumn: 2, gridRow: 2 + i })}>
+                        <PlanLine text={`${i + 1}월`} style={monthStyle} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                    </div>
+                ))}
+                {groups.map((group, gi) => (
+                    <div
+                        key={`g-${gi}`}
+                        data-plan-group={group.start + 1}
+                        style={cellStyle({
+                            gridColumn: '3 / span 3',
+                            gridRow: `${2 + group.start} / span ${group.count}`,
+                            borderRight: false,
+                        })}
                     >
-                        <SignatureField src={signatureSrc} customSize={customSize} />
-                        <span
-                            style={{
-                                position: 'relative',
-                                zIndex: 1,
-                                fontSize: 17.5,
-                                fontWeight: 700,
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            {signName} (서명)
-                        </span>
-                    </span>
-                    {onEditSignature && (
-                        <button
-                            type="button"
-                            data-plan-sign-edit
-                            onClick={onEditSignature}
-                            title="서명 바꾸기"
-                            aria-label="서명 수정"
-                            className="inline-flex items-center gap-0.5 rounded-full border border-[#1E3552]/20 bg-white/95 text-[#1E3552] shadow-sm hover:bg-white transition-colors"
-                            style={{
-                                position: 'absolute',
-                                top: -11,
-                                right: 0,
-                                zIndex: 3,
-                                padding: '1px 6px',
-                                fontSize: 10,
-                                fontWeight: 700,
-                                lineHeight: 1.5,
-                                whiteSpace: 'nowrap',
-                            }}
-                        >
-                            <Pencil size={9} strokeWidth={2.2} /> 서명 수정
-                        </button>
-                    )}
-                </div>
+                        {group.lines.map((line, li) => (
+                            <PlanLine key={li} text={line} style={bodyStyle} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                        ))}
+                    </div>
+                ))}
 
-                {/* 왼쪽 세로 머리글 (2~13행 = 12개월) */}
+                {/* ── 하단 제출 문구 행 (14행, 5열 병합) ── */}
                 <div
-                    style={planCell({
-                        gridColumn: 1,
-                        gridRow: '2 / span 12',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        textAlign: 'center',
-                        fontWeight: 700,
-                        fontSize: 12.5,
-                        lineHeight: 1.5,
-                    })}
-                >
-                    전수교육
-                    <br />
-                    세부계획
-                </div>
-
-                {/* 월별 구간 — 내용이 같은 연속 월은 한 칸으로 병합 */}
-                {groups.map((group, gi) => {
-                    const rowStart = 2 + group.start;
-                    return (
-                        <Fragment key={gi}>
-                            <div
-                                style={planCell({
-                                    gridColumn: 2,
-                                    gridRow: `${rowStart} / span ${group.count}`,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    textAlign: 'center',
-                                    fontWeight: 700,
-                                    fontSize: 12.5,
-                                    minHeight: group.count * 36,
-                                })}
-                            >
-                                {group.start + 1}월
-                            </div>
-                            <div
-                                style={planCell({
-                                    gridColumn: '3 / span 3',
-                                    gridRow: `${rowStart} / span ${group.count}`,
-                                    borderRight: 'none',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    fontSize: 11.5,
-                                    lineHeight: 1.5,
-                                    whiteSpace: 'pre-wrap',
-                                })}
-                            >
-                                {group.text}
-                            </div>
-                        </Fragment>
-                    );
-                })}
-
-                {/* 하단 제출 문구 행 (14행) */}
-                <div
-                    style={planCell({
+                    style={cellStyle({
                         gridColumn: '1 / span 5',
                         gridRow: 14,
-                        borderRight: 'none',
-                        borderBottom: 'none',
-                        padding: '12px 14px',
+                        borderRight: false,
+                        borderBottom: false,
+                        marginX: insets.submitCellMarginX,
                     })}
                 >
-                    <p style={{ fontSize: 12.5, lineHeight: 1.7, textIndent: 4 }}>
-                        &nbsp;「대전광역시 무형유산 보전 및 진흥 조례 시행규칙」 제17조에 따라 위와 같이
-                        <br />
-                        {model.nextYear}년도 전수교육 계획서를 제출합니다.
-                    </p>
-                    <p style={{ fontSize: 10.5, textAlign: 'right', marginTop: 8 }}>
-                        {formatKoreanDate(model.reportDate)}
-                    </p>
-                    <p style={{ fontSize: 15, fontWeight: 700, marginTop: 10, paddingLeft: 20 }}>
-                        대전광역시장 귀하
-                    </p>
+                    {submitParas.map((para) => {
+                        const style = planType(para);
+                        const inset = halfPara(para.indent);
+                        return (
+                            <Fragment key={para.key}>
+                                {para.lines.map((line, li) => (
+                                    <div
+                                        key={li}
+                                        data-plan-submit={para.key}
+                                        style={{
+                                            ...style,
+                                            whiteSpace: 'pre',
+                                            paddingLeft: huPx(inset.left),
+                                            paddingRight: huPx(inset.right),
+                                        }}
+                                    >
+                                        {line || '\u00a0'}
+                                    </div>
+                                ))}
+                            </Fragment>
+                        );
+                    })}
                 </div>
+
+                {/* 표 전체 외곽 테두리 0.5mm 검정 — 선 두께의 절반(0.95px)만큼 밖으로 걸치게 */}
+                <div
+                    aria-hidden="true"
+                    data-plan-border
+                    style={{
+                        position: 'absolute',
+                        inset: -PLAN_OUTER_INSET, // 2px 선 두께의 절반만큼 밖으로 → 선 중심이 표 경계에 온다
+                        border: PLAN_OUTER_LINE,
+                        boxSizing: 'border-box',
+                        pointerEvents: 'none',
+                        zIndex: 2,
+                    }}
+                />
+
             </div>
+
+            {/* 서명 수정 — 화면 전용(인쇄·.hwpx 출력에는 없다). 서명 그림 바로 위(종이 좌표)에 띄운다 */}
+            {onEditSignature && (
+                <button
+                    type="button"
+                    data-plan-sign-edit
+                    onClick={onEditSignature}
+                    title="서명 바꾸기"
+                    aria-label="서명 수정"
+                    className="no-print inline-flex items-center gap-0.5 rounded-full border border-[#1E3552]/20 bg-white/95 text-[#1E3552] shadow-sm hover:bg-white transition-colors"
+                    style={{
+                        position: 'absolute',
+                        top: huPx(signature.vertOffset) - 17,
+                        left: huPx(signature.horzOffset + signature.width) - 52,
+                        zIndex: 3,
+                        padding: '1px 6px',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        lineHeight: 1.5,
+                        whiteSpace: 'nowrap',
+                    }}
+                >
+                    <Pencil size={9} strokeWidth={2.2} /> 서명 수정
+                </button>
+            )}
+
+            {/* 쪽 번호 꼬리말 — .hwpx 꼬리말과 같은 자리(아래 여백 + 꼬리말 영역 위) */}
+            {pageNumber != null && (
+                <div
+                    data-plan-page-number
+                    style={{
+                        position: 'absolute',
+                        left: huPx(body.left),
+                        top: huPx(page.height - page.footer - page.marginBottom),
+                        width: huPx(body.width),
+                        textAlign: 'center',
+                        fontSize: huPx(1000),
+                        lineHeight: `${huPx(1000)}px`,
+                        fontWeight: 400,
+                        color: '#000000',
+                    }}
+                >
+                    {pageNumber}
+                </div>
+            )}
         </A4Page>
     );
 };
@@ -1424,6 +1492,12 @@ const ReportPreviewModal = ({
         () => buildReportModel(lectures, reportSettings, roster),
         [lectures, reportSettings, roster]
     );
+    // 계획서 쪽 번호 — .hwpx 꼬리말처럼 실적보고서 쪽 다음 번호(실적 2쪽이면 3)
+    const planPageNumber = useMemo(() => {
+        const pages = paginateReport(model.monthGroups);
+        const count = pages.length === 0 || pages.every((p) => p.rows.length === 0) ? 1 : pages.length;
+        return count + 1;
+    }, [model.monthGroups]);
 
     const normalizedRoster = useMemo(() => normalizeRoster(roster), [roster]);
 
@@ -1639,6 +1713,7 @@ const ReportPreviewModal = ({
                         signatureSrc={signatureSrc}
                         customSize={customSize}
                         onEditSignature={onChangeSignature ? () => setSignatureOpen(true) : null}
+                        pageNumber={planPageNumber}
                     />
                 </>
             );
@@ -1684,7 +1759,7 @@ const ReportPreviewModal = ({
                       {tab === 'report' && (
                           <>
                               <ReportPages model={model} />
-                              <PlanPage model={model} signatureSrc={signatureSrc} customSize={customSize} />
+                              <PlanPage model={model} signatureSrc={signatureSrc} customSize={customSize} pageNumber={planPageNumber} />
                           </>
                       )}
                       {tab === 'photos' && <PhotosPages entries={printPhotoEntries} />}

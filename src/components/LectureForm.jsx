@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw, Crop, Loader2, AlertCircle, ChevronDown, Pencil, Clock } from 'lucide-react';
+import { X, MapPin, Tag, Camera, ImagePlus, RotateCcw, Crop, Loader2, AlertCircle, ChevronDown, Pencil } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import { compressImage } from '../utils/imageCompress';
 import { fetchPhotoBlob } from '../utils/photoStorage';
@@ -19,8 +19,8 @@ const DEFAULT_LOCATION = '가곡전수소';
 const CATEGORIES = ['교육', '전체모임', '전수발표회', '경연대회', '심사'];
 const CATEGORY_LABELS = { 교육: '정기교육' };
 const categoryLabelOf = (category) => CATEGORY_LABELS[category] || category;
-// 장소 최근 칩 — 기본 장소 + 최근 일정에 쓴 장소를 최신순으로 몇 개까지
-const RECENT_LOCATION_LIMIT = 5;
+// 장소 최근 칩 — 기본 장소 + 최근 일정에 쓴 장소를 최신순으로 몇 개까지 (가로 한 줄에 4~5개)
+const RECENT_LOCATION_LIMIT = 3;
 // 사진 대상: null = 단체 사진
 const GROUP_TARGET = '__group__';
 const GROUP_LABEL = '단체 사진';
@@ -584,73 +584,47 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
         ...legacyInstructorPhotoCards,
     ];
 
-    // 참석자 칩 옆 카메라 배지 — 누르면 그 사람 사진을 곧바로 촬영한다(capture="environment").
-    // 아직 선택되지 않은 사람이면 먼저 참석자로 체크한 뒤 그 사람 전용 카메라 input 을 연다.
-    const openAttendeeCamera = (name) => {
-        if (!formData.attendees.includes(name)) handleAttendeeToggle(name);
-        cameraInputRefs.current.get(name)?.click();
-    };
-
     // 참석자 명단 버튼 하나 — 강사·전수장학생·이수자·전수자 묶음이 같은 모양을 쓴다.
-    // (강사 버튼은 사람별 사진 카드가 없으므로 카메라 배지를 붙이지 않는다.)
+    // 이름 옆 카메라 아이콘은 두지 않는다 — 「바로 촬영」 모드에서는 이름을 누르면 그 사람 카메라가 바로 열린다.
+    // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 사람은 이름 옆에 아주 작은 장수 배지만 보여 준다.
     const renderAttendeeButton = (name, role = '') => {
         const selected = formData.attendees.includes(name);
         const canShoot = !isInstructor(name);
-        // 사진(기존+대기, 삭제 예정 제외)이 1장 이상 붙은 사람은 배지에 장수를 보여 준다
         const photoCount = canShoot ? countForTarget(name) : 0;
         const hasPhoto = photoCount > 0;
         return (
-            <div key={name} className="flex items-stretch gap-1 min-w-0">
-                <button
-                    type="button"
-                    data-attendee={name}
-                    data-attendee-role={role || undefined}
-                    data-has-photo={hasPhoto && selected ? 'true' : 'false'}
-                    aria-pressed={selected}
-                    onClick={() => handleAttendeeClick(name)}
-                    className={`flex-1 min-w-0 py-1.5 px-1 text-xs rounded-lg transition-all border font-medium flex items-center justify-center gap-1 ${selected
-                        ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
-                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
-                        }`}
-                >
-                    <span className="truncate">{name}</span>
-                    {role && (
-                        <span
-                            data-attendee-role-hint
-                            className={`shrink-0 text-[9px] font-semibold leading-none px-1 py-0.5 rounded ${selected ? 'bg-white/20 text-indigo-100' : 'bg-slate-100 text-slate-500'}`}
-                        >
-                            {role}
-                        </span>
-                    )}
-                </button>
-                {canShoot && (
-                    <button
-                        type="button"
-                        data-attendee-camera={name}
-                        aria-label={`${name} 사진 바로 촬영`}
-                        title={
-                            hasPhoto
-                                ? `${name} 사진 ${photoCount}장 · 눌러서 바로 촬영`
-                                : `${name} 사진 바로 촬영`
-                        }
-                        onClick={() => openAttendeeCamera(name)}
-                        className={`shrink-0 w-7 inline-flex items-center justify-center gap-0.5 rounded-lg border transition-all active:scale-95 ${
-                            hasPhoto
-                                ? 'bg-[#2E6768] border-[#2E6768] text-white shadow-sm'
-                                : selected
-                                  ? 'bg-[#EEF2F7] border-[#1E3552]/20 text-[#1E3552] hover:bg-[#DCE6F1]'
-                                  : 'bg-white border-slate-200 text-slate-400 hover:border-[#1E3552]/30 hover:text-[#1E3552]'
-                        }`}
+            <button
+                key={name}
+                type="button"
+                data-attendee={name}
+                data-attendee-role={role || undefined}
+                data-has-photo={hasPhoto && selected ? 'true' : 'false'}
+                aria-pressed={selected}
+                onClick={() => handleAttendeeClick(name)}
+                className={`relative min-w-0 h-8 px-1 rounded-lg transition-all border border-solid text-xs font-medium flex items-center justify-center gap-1 ${selected
+                    ? 'bg-slate-800 border-slate-800 text-white shadow-sm'
+                    : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+            >
+                <span className="truncate">{name}</span>
+                {role && (
+                    <span
+                        data-attendee-role-hint
+                        className={`shrink-0 text-[9px] font-semibold leading-none px-1 py-0.5 rounded ${selected ? 'bg-white/20 text-indigo-100' : 'bg-slate-100 text-slate-500'}`}
                     >
-                        <Camera size={12} strokeWidth={2} />
-                        {hasPhoto && (
-                            <span data-photo-badge className="text-[9px] font-bold leading-none">
-                                {photoCount}
-                            </span>
-                        )}
-                    </button>
+                        {role}
+                    </span>
                 )}
-            </div>
+                {hasPhoto && (
+                    <span
+                        data-photo-badge
+                        title={`${name} 사진 ${photoCount}장`}
+                        className={`shrink-0 inline-flex items-center justify-center min-w-[14px] h-[14px] px-0.5 rounded-full text-[9px] font-bold leading-none ${selected ? 'bg-white/25 text-white' : 'bg-[#2E6768] text-white'}`}
+                    >
+                        {photoCount}
+                    </span>
+                )}
+            </button>
         );
     };
 
@@ -670,141 +644,135 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                     </button>
                 </div>
 
-                <div className="overflow-y-auto p-4 space-y-3.5 custom-scrollbar">
-                    <form id="lecture-form" onSubmit={handleSubmit} className="space-y-3.5">
-                        {/* ① 구분 — 정기교육(저장값 교육)이 기본값 */}
-                        <div>
-                            <label htmlFor="lecture-category" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block flex items-center gap-1">
-                                <Tag size={13} /> 구분
-                            </label>
-                            {!isCategoryCustom ? (
-                                <div className="relative">
-                                    <select
-                                        id="lecture-category"
-                                        data-category-select
-                                        value={formData.category}
-                                        onChange={e => {
-                                            if (e.target.value === '직접입력') setIsCategoryCustom(true);
-                                            else setFormData({ ...formData, category: e.target.value });
-                                        }}
-                                        className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-sm text-slate-800 font-medium focus:ring-2 focus:ring-slate-900 outline-none appearance-none"
-                                    >
-                                        {CATEGORIES.map(c => <option key={c} value={c}>{categoryLabelOf(c)}</option>)}
-                                        <option value="직접입력">직접입력...</option>
-                                    </select>
-                                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none text-slate-400">
-                                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                                            <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                                        </svg>
+                <div className="overflow-y-auto p-3.5 space-y-3 custom-scrollbar">
+                    <form id="lecture-form" onSubmit={handleSubmit} className="space-y-3">
+                        {/* ① 상단 — 구분 · 날짜 · 시작~종료 · 장소를 두 줄로 슬림하게 */}
+                        <div data-form-head className="rounded-xl border border-slate-200 bg-slate-50/70 p-2 space-y-1.5">
+                            <div className="flex items-center gap-1.5">
+                                {!isCategoryCustom ? (
+                                    <div className="relative w-[108px] shrink-0">
+                                        <Tag
+                                            size={12}
+                                            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"
+                                        />
+                                        <select
+                                            id="lecture-category"
+                                            data-category-select
+                                            aria-label="구분"
+                                            value={formData.category}
+                                            onChange={e => {
+                                                if (e.target.value === '직접입력') setIsCategoryCustom(true);
+                                                else setFormData({ ...formData, category: e.target.value });
+                                            }}
+                                            className="w-full h-8 bg-white border border-slate-200 rounded-lg pl-6 pr-5 text-xs text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-slate-900 appearance-none"
+                                        >
+                                            {CATEGORIES.map(c => <option key={c} value={c}>{categoryLabelOf(c)}</option>)}
+                                            <option value="직접입력">직접입력...</option>
+                                        </select>
+                                        <div className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400">
+                                            <svg width="11" height="11" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
+                                                <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                            </svg>
+                                        </div>
                                     </div>
-                                </div>
-                            ) : (
-                                <div className="flex gap-2">
-                                    <input
-                                        type="text"
-                                        placeholder="구분 입력"
-                                        value={formData.categoryCustom}
-                                        onChange={e => setFormData({ ...formData, categoryCustom: e.target.value })}
-                                        autoFocus
-                                        className="flex-1 min-w-0 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsCategoryCustom(false)}
-                                        className="px-3 py-2 text-xs text-slate-500 hover:text-slate-700 font-medium bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                                    >
-                                        취소
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* ② 날짜 · 시간 — 한 줄 배치 (좁은 화면에서도 칸을 줄여 깔끔하게) */}
-                        <div className="grid grid-cols-[1.25fr_1fr_1fr] gap-1.5 items-end">
-                            <div className="min-w-0">
-                                <label htmlFor="lecture-date" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">날짜</label>
+                                ) : (
+                                    <div className="flex flex-1 min-w-0 gap-1">
+                                        <input
+                                            type="text"
+                                            aria-label="구분 직접입력"
+                                            placeholder="구분 입력"
+                                            value={formData.categoryCustom}
+                                            onChange={e => setFormData({ ...formData, categoryCustom: e.target.value })}
+                                            autoFocus
+                                            className="flex-1 min-w-0 h-8 bg-white border border-slate-300 rounded-lg px-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsCategoryCustom(false)}
+                                            className="h-8 shrink-0 px-2 text-[11px] text-slate-500 hover:text-slate-700 font-medium bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                                        >
+                                            취소
+                                        </button>
+                                    </div>
+                                )}
                                 <input
                                     id="lecture-date"
                                     data-field="date"
+                                    aria-label="날짜"
                                     type="date"
                                     value={formData.date}
                                     onChange={e => setFormData({ ...formData, date: e.target.value })}
                                     required
-                                    className="w-full min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 text-[13px] text-slate-800 font-medium focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition-all"
+                                    className="flex-1 min-w-0 h-8 bg-white border border-slate-200 rounded-lg px-2 text-xs text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-slate-900"
                                 />
                             </div>
-                            <div className="min-w-0">
-                                <label htmlFor="lecture-start" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 flex items-center gap-0.5">
-                                    <Clock size={11} /> 시작
-                                </label>
-                                <input
-                                    id="lecture-start"
-                                    data-field="startTime"
-                                    type="time"
-                                    value={formData.startTime}
-                                    onChange={e => setFormData({ ...formData, startTime: e.target.value })}
-                                    required
-                                    className="w-full min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-1.5 py-2 text-[13px] text-slate-800 font-medium focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition-all"
-                                />
-                            </div>
-                            <div className="min-w-0">
-                                <label htmlFor="lecture-end" className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block">종료</label>
-                                <input
-                                    id="lecture-end"
-                                    data-field="endTime"
-                                    type="time"
-                                    value={formData.endTime}
-                                    onChange={e => setFormData({ ...formData, endTime: e.target.value })}
-                                    required
-                                    className="w-full min-w-0 bg-slate-50 border border-slate-200 rounded-xl px-1.5 py-2 text-[13px] text-slate-800 font-medium focus:ring-2 focus:ring-slate-900 focus:border-transparent outline-none transition-all"
-                                />
-                            </div>
-                        </div>
-
-                        {/* ③ 장소 — 최근 장소 칩으로 한 번에 고른다 */}
-                        <div>
-                            <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wide mb-1 block flex items-center gap-1">
-                                <MapPin size={13} /> 장소 / 행사명
-                            </label>
-                            {!isLocationCustom ? (
-                                <div className="flex items-center gap-2">
-                                    <div className="flex-1 min-w-0 bg-slate-50 text-slate-700 text-sm font-medium border border-slate-200 rounded-xl px-3 py-2 truncate">
-                                        {DEFAULT_LOCATION}
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsLocationCustom(true)}
-                                        className="px-3 py-2 text-xs text-indigo-600 font-medium bg-indigo-50 hover:bg-indigo-100 rounded-lg transition-colors"
-                                    >
-                                        변경
-                                    </button>
-                                </div>
-                            ) : (
-                                <div className="flex gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <div
+                                    data-time-range
+                                    className="flex items-center gap-0.5 h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-1 focus-within:ring-2 focus-within:ring-slate-900"
+                                >
                                     <input
-                                        type="text"
-                                        data-field="locationCustom"
-                                        placeholder="장소 또는 행사명 입력"
-                                        value={formData.locationCustom}
-                                        onChange={e => setFormData({ ...formData, locationCustom: e.target.value })}
-                                        autoFocus
-                                        className="flex-1 min-w-0 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-slate-900 outline-none"
+                                        id="lecture-start"
+                                        data-field="startTime"
+                                        aria-label="시작 시간"
+                                        type="time"
+                                        value={formData.startTime}
+                                        onChange={e => setFormData({ ...formData, startTime: e.target.value })}
+                                        required
+                                        className="h-7 w-[80px] min-w-0 bg-transparent text-[11px] text-slate-800 font-medium outline-none px-0.5"
                                     />
+                                    <span className="text-slate-300 text-[11px] select-none">~</span>
+                                    <input
+                                        id="lecture-end"
+                                        data-field="endTime"
+                                        aria-label="종료 시간"
+                                        type="time"
+                                        value={formData.endTime}
+                                        onChange={e => setFormData({ ...formData, endTime: e.target.value })}
+                                        required
+                                        className="h-7 w-[80px] min-w-0 bg-transparent text-[11px] text-slate-800 font-medium outline-none px-0.5"
+                                    />
+                                </div>
+                                {!isLocationCustom ? (
                                     <button
                                         type="button"
-                                        onClick={() => setIsLocationCustom(false)}
-                                        className="px-3 py-2 text-xs text-slate-500 hover:text-slate-700 font-medium bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                                        data-field="locationDisplay"
+                                        onClick={() => setIsLocationCustom(true)}
+                                        title="장소 바꾸기"
+                                        className="flex-1 min-w-[120px] h-8 flex items-center gap-1 rounded-lg border border-solid border-slate-200 bg-white px-2 text-xs font-medium text-slate-800 hover:border-indigo-300 transition-colors"
                                     >
-                                        기본값
+                                        <MapPin size={12} className="shrink-0 text-slate-400" />
+                                        <span className="flex-1 min-w-0 truncate text-left">{DEFAULT_LOCATION}</span>
+                                        <span className="shrink-0 text-[10.5px] font-semibold text-indigo-600">변경</span>
                                     </button>
-                                </div>
-                            )}
+                                ) : (
+                                    <div className="flex flex-1 min-w-[120px] gap-1">
+                                        <input
+                                            type="text"
+                                            data-field="locationCustom"
+                                            aria-label="장소 또는 행사명"
+                                            placeholder="장소 또는 행사명"
+                                            value={formData.locationCustom}
+                                            onChange={e => setFormData({ ...formData, locationCustom: e.target.value })}
+                                            autoFocus
+                                            className="flex-1 min-w-0 h-8 bg-white border border-slate-300 rounded-lg px-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsLocationCustom(false)}
+                                            className="h-8 shrink-0 px-2 text-[11px] text-slate-500 hover:text-slate-700 font-medium bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                                        >
+                                            기본값
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                             {recentLocations.length > 0 && (
                                 <div
                                     data-recent-locations
-                                    className="mt-1.5 flex flex-wrap items-center gap-1.5"
+                                    className="flex flex-nowrap items-center gap-1 overflow-x-auto pt-0.5 -mx-0.5 px-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                                 >
-                                    <span className="shrink-0 text-[10px] font-semibold text-slate-400">최근 장소</span>
+                                    <span className="shrink-0 text-[10px] font-semibold text-slate-400">최근</span>
                                     {recentLocations.map((loc) => {
                                         const active =
                                             loc === DEFAULT_LOCATION
@@ -817,7 +785,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                                 data-recent-location={loc}
                                                 aria-pressed={active}
                                                 onClick={() => pickLocation(loc)}
-                                                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                                                className={`shrink-0 whitespace-nowrap rounded-full border border-solid px-1.5 py-0.5 text-[10px] font-semibold leading-4 transition-all active:scale-95 ${
                                                     active
                                                         ? 'bg-[#1E3552] border-[#1E3552] text-white shadow-sm'
                                                         : 'bg-white border-slate-200 text-slate-600 hover:border-[#1E3552]/30 hover:text-[#1E3552]'
@@ -876,10 +844,10 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                 </div>
                             </div>
                             {/* 참석자 명단 — 위: 강사 2명(보유자·전승교육사) / 전수장학생 5명(ㄱㄴㄷ) / 이수자(ㄱㄴㄷ) / 전수자 3명(ㄱㄴㄷ)
-                                학생 참석자 칩 옆에는 카메라 배지가 붙어 있어 누르면 그 사람 사진을 바로 촬영한다. */}
-                            <div className="space-y-2">
+                                이름 옆 카메라 아이콘은 없다 — 「바로 촬영」 모드에서는 이름을 누르면 그 사람 카메라가 바로 열린다. */}
+                            <div className="space-y-1.5">
                                 <div data-attendee-group="instructor">
-                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                    <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">강사</span>
                                         <span className="text-[10px] font-medium text-slate-300 tabular-nums">{INSTRUCTORS.length}명</span>
                                     </div>
@@ -887,30 +855,30 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                         {INSTRUCTORS.map(({ name, role }) => renderAttendeeButton(name, role))}
                                     </div>
                                 </div>
-                                <div data-attendee-group="scholarship" className="pt-2 border-t border-slate-100">
-                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                <div data-attendee-group="scholarship" className="pt-1.5 border-t border-slate-100">
+                                    <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수장학생</span>
                                         <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.scholarship.length}명</span>
                                     </div>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                    <div className="grid grid-cols-3 gap-1.5">
                                         {memberLists.scholarship.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
-                                <div data-attendee-group="graduate" className="pt-2 border-t border-slate-100">
-                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                <div data-attendee-group="graduate" className="pt-1.5 border-t border-slate-100">
+                                    <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">이수자</span>
                                         <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.graduate.length}명</span>
                                     </div>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                    <div className="grid grid-cols-3 gap-1.5">
                                         {memberLists.graduate.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
-                                <div data-attendee-group="transfer" className="pt-2 border-t border-slate-100">
-                                    <div className="flex items-center justify-between mb-1 px-0.5">
+                                <div data-attendee-group="transfer" className="pt-1.5 border-t border-slate-100">
+                                    <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수자</span>
                                         <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.transfer.length}명</span>
                                     </div>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                    <div className="grid grid-cols-3 gap-1.5">
                                         {memberLists.transfer.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
@@ -1164,7 +1132,7 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                     )}
 
                                     <p className="text-[10px] leading-relaxed text-slate-400">
-                                        참석자 이름 옆 카메라 배지를 누르면 그 사람 사진을 바로 촬영해 붙일 수 있어요. 아래 [촬영]·[앨범] 버튼으로도 사진이 그 사람에게만 붙습니다.
+                                        「바로 촬영」을 켜 두면 이름을 누르는 순간 그 사람 사진 촬영이 열려요. 아래 [촬영]·[앨범] 버튼으로도 사진이 그 사람에게만 붙고, 사진이 붙은 이름 옆에는 장수 배지가 작게 보입니다.
                                         사진은 1200px·JPEG로 자동 압축되고, 저장을 누르면 업로드됩니다.
                                         사진 아래 <span className="font-semibold text-slate-500">크랍</span>으로 비율·확대·얼굴 자동 맞추기를 할 수 있어요.
                                     </p>
