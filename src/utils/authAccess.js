@@ -21,6 +21,18 @@ import {
     normalizeKakaoId,
     parseKakaoIdInput,
 } from './kakaoId';
+import {
+    ACCESS_REQUEST_SQL_HINT,
+    ACCESS_REQUESTS_TABLE,
+    APPROVE_REQUEST_RPC,
+    GET_MY_REQUEST_RPC,
+    REJECT_REQUEST_RPC,
+    REQUEST_ACCESS_RPC,
+    isAccessRequestMissingError,
+    normalizeAccessRequest,
+} from './accessRequestHelpers';
+
+export { ACCESS_REQUEST_SQL_HINT };
 
 // 회원번호 정규화·검증·추출은 순수 함수 모음(kakaoId.js)에 있다 — 기존 호출부가 그대로 쓰도록 다시 내보낸다.
 export { extractKakaoUserId, getKakaoNickname, isValidKakaoId, normalizeKakaoId, parseKakaoIdInput };
@@ -323,6 +335,166 @@ export const addAllowedUser = async (kakaoId, label = '') => {
             return { ok: false, error: '카카오 회원번호는 숫자만 입력해 주세요. (예: 1234567890)' };
         }
         return { ok: false, error: describeAuthError(err) };
+    }
+};
+
+// ---------------------------------------------------------------------------
+// 1클릭 가입 승인 요청 (supabase/kakao_access_requests.sql)
+//   · 신청자: request_hanjayee_access — JWT 의 카카오 신원(auth.identities.provider_id)을
+//     서버(SQL)가 직접 읽는다. 클라이언트는 닉네임·메모만 보낸다(회원번호를 보내지 않는다).
+//   · 관리자: approve_hanjayee_access_request / reject_hanjayee_access_request — SQL 이
+//     is_hanjayee_allowed() 로 관리자 여부를 다시 확인한다.
+//   · 표·RPC 가 아직 없으면(SQL 미실행) featureReady:false 로 돌려준다 — 앱이 죽지 않는다.
+// ---------------------------------------------------------------------------
+
+const accessRequestMissingMessage = `승인 요청 기능이 아직 준비되지 않았어요. 관리자가 ${ACCESS_REQUEST_SQL_HINT} 을 Supabase SQL Editor 에서 실행하면 바로 쓸 수 있어요.`;
+
+const isAdminOnlyError = (err) => /관리자만/.test(String((err && err.message) || ''));
+
+// 승인 요청 RPC 오류 → 사용자에게 보여 줄 한국어 안내
+export const describeAccessRequestError = (err) => {
+    if (isAdminOnlyError(err)) return String(err.message);
+    const text = errorText(err);
+    if (/Failed to fetch|NetworkError|fetch failed|Load failed|network error/i.test(text)) {
+        return '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.';
+    }
+    const code = String((err && (err.code || err.statusCode || err.status)) || '');
+    if (code === '42501') {
+        return `승인 요청을 처리할 권한이 없어요. ${ACCESS_REQUEST_SQL_HINT} 을 다시 실행해 주세요.`;
+    }
+    if (err && (err.message || err.error_description)) {
+        return String(err.message || err.error_description);
+    }
+    return '잠시 후 다시 시도해 주세요.';
+};
+
+const rpcPayloadOf = (data) => (Array.isArray(data) ? data[0] : data);
+
+// 본인 가입 승인 요청 — 성공하면 { ok:true, status:'pending'|'already_allowed', kakaoId }
+export const requestAccessApproval = async ({ nickname = '', note = '' } = {}) => {
+    if (!supabase || typeof supabase.rpc !== 'function') {
+        return { ok: false, featureReady: true, error: '서버를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' };
+    }
+    try {
+        const { data, error } = await supabase.rpc(REQUEST_ACCESS_RPC, {
+            p_nickname: String(nickname || '').trim(),
+            p_note: String(note || '').trim(),
+        });
+        if (error) throw error;
+        const payload = rpcPayloadOf(data) || {};
+        const status = payload.status === 'already_allowed' ? 'already_allowed' : 'pending';
+        return {
+            ok: true,
+            featureReady: true,
+            status,
+            kakaoId: normalizeKakaoId(payload.kakao_id),
+        };
+    } catch (err) {
+        if (isAccessRequestMissingError(err)) {
+            return { ok: false, featureReady: false, error: accessRequestMissingMessage };
+        }
+        return { ok: false, featureReady: true, error: describeAccessRequestError(err) };
+    }
+};
+
+// 본인 신청 상태 조회 — { ok, featureReady, request: null | { kakaoId, status, requestedAt, decidedAt }, error }
+export const getMyAccessRequest = async () => {
+    if (!supabase || typeof supabase.rpc !== 'function') {
+        return { ok: false, featureReady: true, request: null, error: '서버를 불러오지 못했어요.' };
+    }
+    try {
+        const { data, error } = await supabase.rpc(GET_MY_REQUEST_RPC);
+        if (error) throw error;
+        return {
+            ok: true,
+            featureReady: true,
+            request: normalizeAccessRequest(rpcPayloadOf(data)),
+            error: null,
+        };
+    } catch (err) {
+        if (isAccessRequestMissingError(err)) {
+            return { ok: false, featureReady: false, request: null, error: null };
+        }
+        return { ok: false, featureReady: true, request: null, error: describeAccessRequestError(err) };
+    }
+};
+
+// 관리자 — 승인 요청 전체 목록 (RLS: 허용된 계정만 본다)
+export const listAccessRequests = async () => {
+    if (!supabase || typeof supabase.from !== 'function') {
+        return {
+            requests: [],
+            featureReady: true,
+            error: '서버를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.',
+        };
+    }
+    try {
+        const { data, error } = await supabase
+            .from(ACCESS_REQUESTS_TABLE)
+            .select('kakao_id, nickname, note, status, requested_at, decided_at')
+            .order('requested_at', { ascending: false });
+        if (error) throw error;
+        const requests = (Array.isArray(data) ? data : [])
+            .map(normalizeAccessRequest)
+            .filter((request) => request && request.kakaoId);
+        return { requests, featureReady: true, error: null };
+    } catch (err) {
+        if (isAccessRequestMissingError(err)) {
+            return { requests: [], featureReady: false, error: null };
+        }
+        return { requests: [], featureReady: true, error: describeAccessRequestError(err) };
+    }
+};
+
+// 관리자 1클릭 승인 — 허용 목록에 넣고 요청을 approved 로 바꾼다
+export const approveAccessRequest = async (kakaoId, label = '') => {
+    const normalized = normalizeKakaoId(kakaoId);
+    if (!isValidKakaoId(normalized)) return { ok: false, featureReady: true, error: '카카오 회원번호가 없어요.' };
+    if (!supabase || typeof supabase.rpc !== 'function') {
+        return { ok: false, featureReady: true, error: '서버를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' };
+    }
+    try {
+        const { data, error } = await supabase.rpc(APPROVE_REQUEST_RPC, {
+            p_kakao_id: normalized,
+            p_label: String(label || '').trim(),
+        });
+        if (error) throw error;
+        const payload = rpcPayloadOf(data) || {};
+        return {
+            ok: true,
+            featureReady: true,
+            kakaoId: normalizeKakaoId(payload.kakao_id) || normalized,
+            label: String(payload.label || label || '').trim(),
+        };
+    } catch (err) {
+        if (isAccessRequestMissingError(err)) {
+            return { ok: false, featureReady: false, error: accessRequestMissingMessage };
+        }
+        return { ok: false, featureReady: true, error: describeAccessRequestError(err) };
+    }
+};
+
+// 관리자 1클릭 거절 — 요청을 rejected 로 바꾼다(허용 목록에는 넣지 않는다)
+export const rejectAccessRequest = async (kakaoId) => {
+    const normalized = normalizeKakaoId(kakaoId);
+    if (!isValidKakaoId(normalized)) return { ok: false, featureReady: true, error: '카카오 회원번호가 없어요.' };
+    if (!supabase || typeof supabase.rpc !== 'function') {
+        return { ok: false, featureReady: true, error: '서버를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' };
+    }
+    try {
+        const { data, error } = await supabase.rpc(REJECT_REQUEST_RPC, { p_kakao_id: normalized });
+        if (error) throw error;
+        const payload = rpcPayloadOf(data) || {};
+        return {
+            ok: true,
+            featureReady: true,
+            kakaoId: normalizeKakaoId(payload.kakao_id) || normalized,
+        };
+    } catch (err) {
+        if (isAccessRequestMissingError(err)) {
+            return { ok: false, featureReady: false, error: accessRequestMissingMessage };
+        }
+        return { ok: false, featureReady: true, error: describeAccessRequestError(err) };
     }
 };
 
