@@ -7,7 +7,7 @@ import SettingsModal from './components/SettingsModal';
 import { Calendar, List, Settings as SettingsIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { loadReportSettings, saveReportSettings } from './utils/reportSettings';
-import { loadRoster, saveRoster } from './utils/rosterStorage';
+import { useRosterVault } from './hooks/useRosterVault';
 import { loadRoleLists, saveRoleLists } from './utils/studentRoles';
 import { createHeritagePhoto, sortHeritagePhotos } from './utils/heritagePhotos';
 
@@ -19,10 +19,23 @@ function App() {
   const [selectedDate, setSelectedDate] = useState(null);
   const [editingLecture, setEditingLecture] = useState(null);
 
-  // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리) · 명단(이 기기 전용)
+  // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리) · 명단(암호화 금고 또는 이 기기 전용)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [reportSettings, setReportSettings] = useState(loadReportSettings);
-  const [roster, setRoster] = useState(loadRoster);
+  // 명단: localStorage 폴백 + 비밀번호로 암호화한 금고(열었을 때만 메모리에 복호화)
+  const vault = useRosterVault();
+  const roster = vault.roster;
+  const setRoster = vault.setRoster;
+  // 목록 화면의 「설정에서 금고 열기」로 들어오면 금고 패널로 스크롤
+  const [settingsFocus, setSettingsFocus] = useState(null);
+  const openSettingsForVault = useCallback(() => {
+    setSettingsFocus('vault');
+    setIsSettingsOpen(true);
+  }, []);
+  const closeSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+    setSettingsFocus(null);
+  }, []);
   // 회원 역할 구분(전수장학생·이수자·전수자) — 이 기기에서 바꾼 값 (없으면 기본값)
   const [roleLists, setRoleLists] = useState(loadRoleLists);
   const [heritagePhotos, setHeritagePhotos] = useState([]);
@@ -33,11 +46,8 @@ function App() {
     saveReportSettings(reportSettings);
   }, [reportSettings]);
 
-  // 명단은 브라우저 localStorage 에만 저장한다 (서버 전송 없음)
-  useEffect(() => {
-    saveRoster(roster);
-  }, [roster]);
-
+  // 명단 저장: 금고를 쓰지 않을 때는 이 기기(localStorage), 금고를 쓰면 암호화해서 서버
+  // (useRosterVault 안에서 처리한다 — 평문을 서버로 보내지 않는다)
   useEffect(() => {
     saveRoleLists(roleLists);
   }, [roleLists]);
@@ -170,6 +180,8 @@ function App() {
               heritagePhotos={heritagePhotos}
               roster={roster}
               roleLists={roleLists}
+              vaultStatus={vault.status}
+              onOpenSettings={openSettingsForVault}
             />
           )}
         </main>
@@ -190,6 +202,8 @@ function App() {
             onChangeSettings={handleSettingsChange}
             roster={roster}
             onChangeRoster={setRoster}
+            vault={vault}
+            focusVault={settingsFocus === 'vault'}
             roleLists={roleLists}
             onChangeRoleLists={setRoleLists}
             photos={heritagePhotos}
@@ -198,7 +212,7 @@ function App() {
             onUpdatePhoto={handleUpdateHeritagePhoto}
             onRemovePhoto={handleRemoveHeritagePhoto}
             onClearPhotos={handleClearHeritagePhotos}
-            onClose={() => setIsSettingsOpen(false)}
+            onClose={closeSettings}
           />
         )}
       </div>

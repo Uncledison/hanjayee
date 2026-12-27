@@ -48,6 +48,7 @@ import {
 } from '../utils/studentRoles';
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
 import PhotoCropModal from './PhotoCropModal';
+import RosterVaultPanel from './RosterVaultPanel';
 import {
     FACE_MODEL_LOAD_ERROR,
     FACE_NOT_FOUND_ERROR,
@@ -191,6 +192,8 @@ const SettingsModal = ({
     onChangeSettings,
     roster,
     onChangeRoster,
+    vault,
+    focusVault = false,
     roleLists,
     onChangeRoleLists,
     photos,
@@ -207,6 +210,13 @@ const SettingsModal = ({
     // 고정 제출 날짜 — 접속한 날 날짜로 바뀌지 않는다
     const submissionDate = settings.submissionDate ?? DEFAULT_SUBMISSION_DATE;
     const submissionDateLabel = formatSubmissionDate(settings);
+
+    // 명단 암호화 금고 상태 — 잠김이나 확인 중에는 명단 편집 칸을 감춘다
+    const vaultStatus = vault ? vault.status : 'none';
+    const vaultLocked = vaultStatus === 'locked';
+    const rosterLocalMode =
+        !vault || vaultStatus === 'none' || vaultStatus === 'unavailable' || vaultStatus === 'checking';
+    const rosterEditorVisible = !vault || (vaultStatus !== 'locked' && vaultStatus !== 'checking');
 
     // 명단(이 기기 전용) — 구성원·변경 항목 편집, JSON 백업, 한글 출력
     const rosterImportRef = useRef(null);
@@ -438,6 +448,15 @@ const SettingsModal = ({
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [onClose, cropPhotoId, postcodeTarget]);
+
+    // 목록의 「설정에서 금고 열기」로 들어왔을 때는 금고 패널이 바로 보이도록 스크롤한다
+    useEffect(() => {
+        if (!focusVault) return;
+        const panel = document.querySelector('[data-vault-panel]');
+        if (panel && typeof panel.scrollIntoView === 'function') {
+            panel.scrollIntoView({ block: 'center' });
+        }
+    }, [focusVault]);
 
     // 기준 얼굴 프로필
     const handleToggleFace = () => {
@@ -795,22 +814,30 @@ const SettingsModal = ({
                         </p>
                     </section>
 
-                    {/* 보유자·전수장학생 명단 (이 기기 전용) */}
+                    {/* 보유자·전수장학생 명단 — 암호화 금고(비밀번호) 또는 이 기기 전용 */}
                     <section data-roster-section>
                         <div className="flex items-center justify-between mb-1 gap-2">
                             <h4 className="text-xs font-bold text-slate-500 tracking-wide">
                                 보유자·전수장학생 명단{' '}
-                                <span className="font-normal text-slate-400">(이 기기 전용)</span>
+                                <span className="font-normal text-slate-400">
+                                    {rosterLocalMode ? '(이 기기 전용)' : '(암호화 금고)'}
+                                </span>
                             </h4>
                             <span
                                 data-roster-count
-                                className="text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full"
+                                className={
+                                    vaultLocked
+                                        ? 'text-[11px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full'
+                                        : 'text-[11px] font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full'
+                                }
                             >
-                                {roster.members.length}명
+                                {vaultLocked ? '잠김' : `${roster.members.length}명`}
                             </span>
                         </div>
                         <p data-roster-privacy-notice className="text-[11px] leading-relaxed text-slate-500 mb-3">
-                            주민번호·계좌는 서버에 전송되지 않고 이 기기에만 저장됩니다.
+                            {rosterLocalMode
+                                ? '주민번호·계좌는 서버에 전송되지 않고 이 기기에만 저장됩니다. 금고 비밀번호를 정하면 암호화해서 다른 기기와 함께 쓸 수 있어요.'
+                                : '명단은 이 브라우저에서 비밀번호로 암호화한 뒤에만 서버에 저장됩니다. 서버에는 읽을 수 없는 암호문만 있습니다.'}
                         </p>
                         <datalist id={BANK_LIST_ID}>
                             {BANK_NAMES.map((bank) => (
@@ -818,6 +845,17 @@ const SettingsModal = ({
                             ))}
                         </datalist>
 
+                        {/* 암호화 금고 — 상태 표시 · 처음 설정 · 잠금 해제 · 잠그기 · 비밀번호 변경 */}
+                        <RosterVaultPanel vault={vault} roster={roster} />
+
+                        {!rosterEditorVisible && (
+                            <p data-roster-locked-notice className="text-[11px] leading-relaxed text-slate-400 mb-2">
+                                금고를 열면 명단 입력 칸과 ‘명단 한글 출력’ 버튼이 여기에 나타납니다.
+                            </p>
+                        )}
+
+                        {rosterEditorVisible && (
+                        <>
                         <div className="grid grid-cols-2 gap-2 mb-3">
                             <div>
                                 <label htmlFor="roster-year" className="block text-xs font-semibold text-slate-600 mb-1.5">
@@ -1174,9 +1212,12 @@ const SettingsModal = ({
                             {rosterBusy ? '생성 중...' : '명단 한글 출력'}
                         </button>
                         <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-                            명단은 이 브라우저에만 저장됩니다. 다른 기기로 옮길 때는 ‘JSON 백업 저장’으로 파일을 받아
-                            그 기기에서 ‘JSON 백업 불러오기’로 열어 주세요.
+                            {rosterLocalMode
+                                ? '명단은 이 브라우저에만 저장됩니다. 다른 기기로 옮길 때는 ‘JSON 백업 저장’으로 파일을 받아 그 기기에서 ‘JSON 백업 불러오기’로 열어 주세요.'
+                                : '고친 내용은 잠시 뒤 자동으로 암호화되어 금고에 저장됩니다. 다른 기기에서는 같은 비밀번호로 「금고 열기」를 하면 됩니다. ‘JSON 백업 저장’은 만일을 대비한 백업으로 그대로 쓸 수 있어요.'}
                         </p>
+                        </>
+                        )}
                     </section>
 
                     {/* 회원 역할 구분 — PC: 끌어다 놓기 / 휴대폰: 칩을 눌러 이동 */}

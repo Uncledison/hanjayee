@@ -2744,11 +2744,12 @@ export const downloadPhotosHwpxFile = async (lectures, getPhotosForLecture, opti
     }
 };
 
-/** ③ 명단·변경 — 보유자·전수장학생 명단 + 변경 및 신규 (이 기기의 명단만 사용) */
-export const downloadRosterHwpxFile = async (roster) => {
+/** ③ 명단·변경 — 보유자·전수장학생 명단 + 변경 및 신규 (이 기기의 명단만 사용)
+ *  · options.silentEmpty: true 이면 빈 양식 안내(alert) 없이 바로 내려받는다 */
+export const downloadRosterHwpxFile = async (roster, options = {}) => {
     try {
         const normalized = normalizeRoster(roster);
-        if (normalized.members.length === 0 && normalized.changes.length === 0) {
+        if (!options.silentEmpty && normalized.members.length === 0 && normalized.changes.length === 0) {
             alert('입력된 명단이 없어 빈 양식으로 내려받습니다.\n설정의 「보유자·전수장학생 명단」에서 이름을 입력하면 채워집니다.');
         }
         const blob = generateRosterHwpxDocument(normalized);

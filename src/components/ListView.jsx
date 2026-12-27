@@ -5,12 +5,25 @@ import { FileDown, MapPin, Users, Clock, Pen, Trash2, ArrowUp, Camera } from 'lu
 import { useLecture } from '../context/useLecture';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { downloadHwpxFile, downloadPhotosHwpxFile, downloadRosterHwpxFile } from '../utils/hwpxGenerator';
+import { emptyRoster } from '../utils/rosterStorage';
 
-const ListView = ({ onEdit, reportSettings, heritagePhotos = [], roster, roleLists }) => {
+const ListView = ({
+    onEdit,
+    reportSettings,
+    heritagePhotos = [],
+    roster,
+    roleLists,
+    vaultStatus = 'none',
+    onOpenSettings,
+}) => {
     const { lectures, deleteLecture, getPhotosForLecture } = useLecture();
     const [showScrollTop, setShowScrollTop] = useState(false);
     // null | 'report' | 'photos' | 'roster' — 버튼별 생성 중 표시
     const [exporting, setExporting] = useState(null);
+    // 금고가 잠긴 상태에서 「명단·변경」을 누르면 인라인 안내를 보여 준다
+    const [rosterPrompt, setRosterPrompt] = useState(null); // null | 'locked' | 'checking'
+    const rosterPromptVisible =
+        rosterPrompt && (vaultStatus === 'locked' || vaultStatus === 'checking') && rosterPrompt === vaultStatus;
 
     useEffect(() => {
         const onScroll = () => {
@@ -59,7 +72,21 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [], roster, roleLis
             downloadPhotosHwpxFile(lectures, getPhotosForLecture, { heritagePhotos, roster, roleLists })
         );
 
-    const handleRosterHwpxDownload = () => runExport('roster', () => downloadRosterHwpxFile(roster));
+    const handleRosterHwpxDownload = () => {
+        // 금고가 잠겨 있거나 상태를 확인하는 중이면 먼저 잠금을 풀도록 안내한다
+        if (vaultStatus === 'locked' || vaultStatus === 'checking') {
+            setRosterPrompt(vaultStatus);
+            return;
+        }
+        setRosterPrompt(null);
+        runExport('roster', () => downloadRosterHwpxFile(roster));
+    };
+
+    // 잠긴 금고 대신 빈 양식으로 출력 — 안내 문구(alert) 없이 바로 내려받는다
+    const handleBlankRosterHwpxDownload = () => {
+        setRosterPrompt(null);
+        runExport('roster', () => downloadRosterHwpxFile(emptyRoster(), { silentEmpty: true }));
+    };
 
     const handleDelete = (id) => {
         if (window.confirm('정말 이 강의를 삭제하시겠습니까?')) {
@@ -120,6 +147,58 @@ const ListView = ({ onEdit, reportSettings, heritagePhotos = [], roster, roleLis
                         <FileDown size={14} className="shrink-0" /> {exporting === 'roster' ? '생성 중...' : '명단·변경'}
                     </button>
                 </div>
+
+                {rosterPromptVisible && (
+                    <div
+                        data-roster-lock-prompt
+                        role="status"
+                        className="rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800 space-y-2"
+                    >
+                        {rosterPrompt === 'locked' ? (
+                            <p className="font-semibold leading-relaxed">
+                                금고가 잠겨 있어요. 명단을 출력하려면 설정에서 금고를 먼저 열어 주세요.
+                            </p>
+                        ) : (
+                            <p className="font-semibold leading-relaxed">
+                                금고 상태를 확인하는 중이에요. 잠시 후 다시 눌러 주세요.
+                            </p>
+                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                            {rosterPrompt === 'locked' && (
+                                <button
+                                    type="button"
+                                    data-roster-open-vault
+                                    onClick={() => {
+                                        setRosterPrompt(null);
+                                        if (onOpenSettings) onOpenSettings();
+                                    }}
+                                    className="rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-2 transition-colors"
+                                >
+                                    설정에서 금고 열기
+                                </button>
+                            )}
+                            {rosterPrompt === 'locked' && (
+                                <button
+                                    type="button"
+                                    data-roster-blank-download
+                                    onClick={handleBlankRosterHwpxDownload}
+                                    disabled={!!exporting}
+                                    className="rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-700 text-xs font-semibold px-3 py-2 transition-colors disabled:opacity-60"
+                                >
+                                    빈 양식으로 출력
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                data-roster-lock-prompt-close
+                                onClick={() => setRosterPrompt(null)}
+                                className="rounded-xl px-3 py-2 text-xs font-semibold text-amber-700 hover:bg-amber-100 transition-colors"
+                            >
+                                닫기
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
             <div className="space-y-5">
