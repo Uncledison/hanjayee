@@ -10,6 +10,7 @@ import {
     isInstructor,
     getInstructorRole,
     getFixedAttendees,
+    getRoleGroupsForDate,
     normalizeRoleLists,
 } from '../utils/studentRoles';
 
@@ -117,8 +118,8 @@ const buildInitialForm = (existingLecture, selectedDate) => {
 
 const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists }) => {
     // 설정에서 바꾼 회원 역할 구분(전수장학생·이수자·전수자) — 이 기기 저장 값, 없으면 기본값
-    const memberLists = normalizeRoleLists(roleLists);
-    const fixedAttendees = getFixedAttendees(memberLists);
+    const memberLists = useMemo(() => normalizeRoleLists(roleLists), [roleLists]);
+    const fixedAttendees = useMemo(() => getFixedAttendees(memberLists), [memberLists]);
 
     const {
         lectures,
@@ -134,6 +135,11 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
     } = useLecture();
 
     const [formData, setFormData] = useState(() => buildInitialForm(existingLecture, selectedDate));
+    // 참석자 묶음은 일정 날짜 기준 — 2026년 일정이면 김영미·윤혜림이 전수장학생, 2027년 일정이면 전수자 묶음
+    const roleGroups = useMemo(
+        () => getRoleGroupsForDate(formData.date, memberLists),
+        [formData.date, memberLists]
+    );
     // 메모(선택) — 접이식. 기존 일정에 메모가 있으면 펼쳐 둔 채로 연다
     const [memoOpen, setMemoOpen] = useState(
         () => !!existingLecture && !!String(existingLecture.content || '').trim()
@@ -858,28 +864,34 @@ const LectureForm = ({ selectedDate, onClose, existingLecture = null, roleLists 
                                 <div data-attendee-group="scholarship" className="pt-1.5 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수장학생</span>
-                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.scholarship.length}명</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{roleGroups.scholarship.length}명</span>
                                     </div>
                                     <div className="grid grid-cols-3 gap-1.5">
-                                        {memberLists.scholarship.map(name => renderAttendeeButton(name))}
+                                        {roleGroups.scholarship.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
                                 <div data-attendee-group="graduate" className="pt-1.5 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">이수자</span>
-                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.graduate.length}명</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{roleGroups.graduate.length}명</span>
                                     </div>
                                     <div className="grid grid-cols-3 gap-1.5">
-                                        {memberLists.graduate.map(name => renderAttendeeButton(name))}
+                                        {roleGroups.graduate.map(name => renderAttendeeButton(name))}
                                     </div>
                                 </div>
                                 <div data-attendee-group="transfer" className="pt-1.5 border-t border-slate-100">
                                     <div className="flex items-center justify-between mb-0.5 px-0.5">
                                         <span className="text-[10px] font-semibold text-slate-400 tracking-wide">전수자</span>
-                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{memberLists.transfer.length}명</span>
+                                        <span className="text-[10px] font-medium text-slate-300 tabular-nums">{roleGroups.transfer.length}명</span>
                                     </div>
                                     <div className="grid grid-cols-3 gap-1.5">
-                                        {memberLists.transfer.map(name => renderAttendeeButton(name))}
+                                        {roleGroups.transfer.length === 0 ? (
+                                            <span className="col-span-3 text-[10px] text-slate-300 py-1">
+                                                이 날짜에는 없어요
+                                            </span>
+                                        ) : (
+                                            roleGroups.transfer.map(name => renderAttendeeButton(name))
+                                        )}
                                     </div>
                                 </div>
                             </div>

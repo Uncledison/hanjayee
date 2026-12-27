@@ -34,7 +34,7 @@ import {
 import { downloadWordFile } from '../utils/wordGenerator';
 import { resolvePlanSettings, resolveSubmissionDate, resolveOrganizationName } from '../utils/reportSettings';
 import { emptyRoster, normalizeRoster } from '../utils/rosterStorage';
-import { INSTRUCTORS, normalizeRoleLists, isInstructor } from '../utils/studentRoles';
+import { INSTRUCTORS, getRoleGroupsForDate, isInstructor } from '../utils/studentRoles';
 import {
     attendeeListOf,
     formatDotDate,
@@ -210,16 +210,16 @@ const parseCustomNames = (text) =>
 // 문서 작성 화면 안에서 바로 쓰는 참석 명단 편집 — 추가·제거·토글 후 「저장」을 누르면
 // 그 강의 데이터(attendees·customAttendees)를 고쳐 문서 표와 한글·PDF 출력에 그대로 반영된다.
 const AttendeeEditor = ({ lecture, roleLists, saving = false, error = '', onClose, onSave }) => {
-    const lists = normalizeRoleLists(roleLists);
-    const groups = useMemo(
-        () => [
+    // 이 일정 날짜에 유효한 역할 묶음 — 2026년 일정이면 김영미·윤혜림이 전수장학생, 2027년 일정이면 전수자
+    const groups = useMemo(() => {
+        const lists = getRoleGroupsForDate(lecture.date, roleLists);
+        return [
             { key: 'instructor', label: '강사', names: INSTRUCTORS.map((i) => i.name) },
             { key: 'scholarship', label: '전수장학생', names: lists.scholarship },
             { key: 'graduate', label: '이수자', names: lists.graduate },
             { key: 'transfer', label: '전수자', names: lists.transfer },
-        ],
-        [lists.scholarship, lists.graduate, lists.transfer]
-    );
+        ];
+    }, [lecture.date, roleLists]);
     const fixedNames = useMemo(() => groups.flatMap((g) => g.names), [groups]);
     // 저장 값에 고정 목록에 없는 이름이 있으면(예전 데이터·다른 기기에서 역할이 바뀐 경우) 잃지 않도록 추가 명단으로 옮긴다
     const [selected, setSelected] = useState(() => new Set(lecture.attendees || []));

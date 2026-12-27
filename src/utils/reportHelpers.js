@@ -51,9 +51,9 @@ export const isEventCategory = (category) => {
     return Boolean(c) && c !== '교육' && c !== '전체모임';
 };
 
-/** 사진 통합 보고서 캡션 — "{이름} {역할}" (+ 행사면 "(장소)") */
+/** 사진 통합 보고서 캡션 — "{이름} {역할}" (+ 행사면 "(장소)") — 역할은 강의 날짜(lecture.date) 기준 */
 export const lecturePhotoCaption = (lecture, photo, roleLists) => {
-    const base = formatRoleCaption(photo && photo.attendee_name, roleLists);
+    const base = formatRoleCaption(photo && photo.attendee_name, roleLists, lecture && lecture.date);
     const place = String((lecture && lecture.location) || '').trim();
     if (place && isEventCategory(lecture && lecture.category)) return `${base} (${place})`;
     return base;
