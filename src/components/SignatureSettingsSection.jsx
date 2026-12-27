@@ -71,7 +71,7 @@ const SignatureSettingsSection = ({ customSignature = '', onChangeSignature }) =
                 <span
                     data-signature-state={hasCustom ? 'custom' : 'default'}
                     className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                        hasCustom ? 'text-[#2A4A4D] bg-[#2A4A4D]/[0.08]' : 'text-slate-500 bg-slate-100'
+                        hasCustom ? 'text-[#1E3552] bg-[#1E3552]/[0.08]' : 'text-slate-500 bg-slate-100'
                     }`}
                 >
                     {hasCustom ? '내 서명 사용 중' : '기본 서명'}
@@ -86,11 +86,11 @@ const SignatureSettingsSection = ({ customSignature = '', onChangeSignature }) =
             {/* 미리보기 — 투명 여백이 보이도록 옅은 체크무늬 위에 서명을, 그 위에 글자를 겹쳐 보여 준다 */}
             <div
                 data-signature-preview
-                className="relative overflow-hidden rounded-2xl border border-[#2A4A4D]/10 bg-[#faf8f4] px-3 py-4 flex items-center justify-center"
+                className="relative overflow-hidden rounded-2xl border border-[#1E3552]/10 bg-[#F8F5F0] px-3 py-4 flex items-center justify-center"
                 style={{
                     minHeight: 104,
                     backgroundImage:
-                        'linear-gradient(45deg, rgba(42,74,77,0.05) 25%, transparent 25%, transparent 75%, rgba(42,74,77,0.05) 75%), linear-gradient(45deg, rgba(42,74,77,0.05) 25%, transparent 25%, transparent 75%, rgba(42,74,77,0.05) 75%)',
+                        'linear-gradient(45deg, rgba(30,53,82,0.05) 25%, transparent 25%, transparent 75%, rgba(30,53,82,0.05) 75%), linear-gradient(45deg, rgba(30,53,82,0.05) 25%, transparent 25%, transparent 75%, rgba(30,53,82,0.05) 75%)',
                     backgroundSize: '14px 14px',
                     backgroundPosition: '0 0, 7px 7px',
                 }}
@@ -102,7 +102,7 @@ const SignatureSettingsSection = ({ customSignature = '', onChangeSignature }) =
                         className="relative z-0 block max-h-[74px] max-w-[240px] object-contain"
                         draggable="false"
                     />
-                    <span className="absolute z-10 right-[-34px] bottom-[10px] text-[15px] font-bold text-[#1f3537] whitespace-nowrap select-none">
+                    <span className="absolute z-10 right-[-34px] bottom-[10px] text-[15px] font-bold text-[#1C2B3A] whitespace-nowrap select-none">
                         {signName} (서명)
                     </span>
                 </div>
@@ -127,7 +127,7 @@ const SignatureSettingsSection = ({ customSignature = '', onChangeSignature }) =
                     data-signature-upload
                     onClick={handlePick}
                     disabled={busy}
-                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#2A4A4D] hover:bg-[#223E40] text-white text-xs font-bold py-2.5 px-3 transition-colors active:scale-[0.99] disabled:opacity-60 shadow-md shadow-[#2A4A4D]/20"
+                    className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-[#1E3552] hover:bg-[#16283E] text-white text-xs font-bold py-2.5 px-3 transition-colors active:scale-[0.99] disabled:opacity-60 shadow-md shadow-[#1E3552]/20"
                 >
                     {busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} strokeWidth={2} />}
                     {busy ? '배경을 지우고 다듬는 중…' : hasCustom ? '서명 사진 바꾸기' : '서명 사진 올리기'}

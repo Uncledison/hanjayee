@@ -32,16 +32,16 @@ const LectureRow = ({ lecture, photos, selected, onEdit, onSelectDate }) => {
             }}
             className={`group relative flex items-center gap-3 rounded-2xl border px-3 py-3 lg:px-3.5 cursor-pointer transition-all active:scale-[0.995] ${
                 selected
-                    ? 'bg-white border-[#5f8f89]/50 shadow-[0_8px_22px_-14px_rgba(42,74,77,0.5)] ring-1 ring-[#5f8f89]/25'
-                    : 'bg-white/70 border-white/80 hover:bg-white shadow-[0_3px_12px_-8px_rgba(42,74,77,0.22)]'
+                    ? 'bg-white border-[#1E3552]/45 shadow-[0_8px_22px_-14px_rgba(30,53,82,0.5)] ring-1 ring-[#1E3552]/20'
+                    : 'bg-white/70 border-white/80 hover:bg-white shadow-[0_3px_12px_-8px_rgba(30,53,82,0.22)]'
             }`}
         >
             <div className="w-[78px] sm:w-[92px] shrink-0 leading-tight">
-                <div className="text-[13px] sm:text-[13.5px] font-bold text-[#203436] whitespace-nowrap">
+                <div className="text-[13px] sm:text-[13.5px] font-bold text-[#1C2B3A] whitespace-nowrap">
                     {format(date, 'M월 d일', { locale: ko })}{' '}
-                    <span className="font-semibold text-[#5b7576]">({format(date, 'E', { locale: ko })})</span>
+                    <span className="font-semibold text-[#5C6F82]">({format(date, 'E', { locale: ko })})</span>
                 </div>
-                <div className="mt-1 flex items-center gap-1 text-[10.5px] font-medium text-[#7b9192]">
+                <div className="mt-1 flex items-center gap-1 text-[10.5px] font-medium text-[#7A8B9B]">
                     <Clock size={10} />
                     <span className="whitespace-nowrap">
                         {lecture.startTime || '--:--'}
@@ -49,9 +49,9 @@ const LectureRow = ({ lecture, photos, selected, onEdit, onSelectDate }) => {
                 </div>
             </div>
 
-            <div className="min-w-0 flex-1 pl-3 border-l border-[#2A4A4D]/10">
-                <div className="truncate text-[13.5px] sm:text-[14px] font-bold text-[#1f3537]">{title}</div>
-                <div className="mt-0.5 truncate text-[11.5px] sm:text-[12px] font-medium text-[#6a8283]">
+            <div className="min-w-0 flex-1 pl-3 border-l border-[#1E3552]/10">
+                <div className="truncate text-[13.5px] sm:text-[14px] font-bold text-[#1C2B3A]">{title}</div>
+                <div className="mt-0.5 truncate text-[11.5px] sm:text-[12px] font-medium text-[#68798A]">
                     {subtitle}
                 </div>
             </div>
@@ -66,12 +66,12 @@ const LectureRow = ({ lecture, photos, selected, onEdit, onSelectDate }) => {
                                 src={photo.photo_url}
                                 alt={label}
                                 loading="lazy"
-                                className="block w-10 h-10 lg:w-11 lg:h-11 object-cover rounded-xl border border-white shadow-[0_2px_6px_rgba(42,74,77,0.18)] bg-slate-100"
+                                className="block w-10 h-10 lg:w-11 lg:h-11 object-cover rounded-xl border border-white shadow-[0_2px_6px_rgba(30,53,82,0.18)] bg-slate-100"
                             />
                         );
                     })}
                     {photos.length > 2 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#5f8f89]">
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#2E6768]">
                             <Camera size={10} />+{photos.length - 2}
                         </span>
                     )}
@@ -87,7 +87,7 @@ const LectureRow = ({ lecture, photos, selected, onEdit, onSelectDate }) => {
                     if (onSelectDate) onSelectDate(lecture.date);
                     onEdit(lecture);
                 }}
-                className="shrink-0 p-1.5 rounded-lg text-[#7b9192] hover:text-[#2A4A4D] hover:bg-[#2A4A4D]/[0.06] transition-colors opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
+                className="shrink-0 p-1.5 rounded-lg text-[#7A8B9B] hover:text-[#1E3552] hover:bg-[#1E3552]/[0.06] transition-colors opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
             >
                 <Pen size={14} />
             </button>
@@ -206,31 +206,31 @@ const ListView = ({
             data-list-mode={focusMonth ? 'month' : 'all'}
         >
             <div className="flex items-center justify-between px-1 mb-3">
-                <h2 className="text-[19px] lg:text-[21px] font-bold text-[#203436] tracking-tight">
+                <h2 className="text-[19px] lg:text-[21px] font-bold text-[#1C2B3A] tracking-tight">
                     {panelTitle}{' '}
-                    <span className="text-[15px] font-semibold text-[#2A4A4D]">({visibleLectures.length}건)</span>
+                    <span className="text-[15px] font-semibold text-[#1E3552]">({visibleLectures.length}건)</span>
                 </h2>
                 {!focusMonth && (
-                    <span className="text-xs font-medium text-[#7b9192]">전체 {lectures.length}건</span>
+                    <span className="text-xs font-medium text-[#7A8B9B]">전체 {lectures.length}건</span>
                 )}
             </div>
 
             {visibleLectures.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#2A4A4D]/15 bg-white/40 px-4 py-12 text-center">
-                    <p className="text-sm font-semibold text-[#5b7576]">이 달에는 등록된 강습이 없어요.</p>
-                    <p className="text-xs text-[#83999a]">달력에서 날짜를 눌러 새 일정을 추가할 수 있어요.</p>
+                <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-[#1E3552]/15 bg-white/40 px-4 py-12 text-center">
+                    <p className="text-sm font-semibold text-[#5C6F82]">이 달에는 등록된 강습이 없어요.</p>
+                    <p className="text-xs text-[#8393A2]">달력에서 날짜를 눌러 새 일정을 추가할 수 있어요.</p>
                 </div>
             ) : (
                 <div className={`space-y-5 ${focusMonth ? 'lg:overflow-y-auto lg:max-h-[520px] custom-scrollbar lg:pr-1' : ''}`}>
                     {monthKeys.map((month) => (
                         <div key={month}>
                             {!focusMonth && (
-                                <h3 className="text-[15px] font-bold text-[#263d3f] mb-2 px-1 flex items-center justify-between">
+                                <h3 className="text-[15px] font-bold text-[#1C2B3A] mb-2 px-1 flex items-center justify-between">
                                     <span className="flex items-center gap-2">
-                                        <span className="w-1.5 h-4 bg-[#5f8f89] rounded-full" />
+                                        <span className="w-1.5 h-4 bg-[#2E6768] rounded-full" />
                                         {month}
                                     </span>
-                                    <span className="text-[11px] font-bold text-[#2A4A4D] bg-[#2A4A4D]/[0.07] px-2.5 py-0.5 rounded-full">
+                                    <span className="text-[11px] font-bold text-[#1E3552] bg-[#1E3552]/[0.07] px-2.5 py-0.5 rounded-full">
                                         {groupedLectures[month].length}건
                                     </span>
                                 </h3>
@@ -259,7 +259,7 @@ const ListView = ({
                     data-more-exports
                     aria-expanded={moreOpen}
                     onClick={() => setMoreOpen((v) => !v)}
-                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold text-[#537173] hover:text-[#2A4A4D] hover:bg-white/60 transition-colors"
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold text-[#47607A] hover:text-[#1E3552] hover:bg-white/60 transition-colors"
                 >
                     더보기 (HWPX · Word)
                     <ChevronDown size={14} className={`transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
@@ -276,7 +276,7 @@ const ListView = ({
                                 data-export-report
                                 onClick={handleReportHwpxDownload}
                                 disabled={!!exporting}
-                                className="flex items-center gap-1.5 rounded-xl border border-[#2A4A4D]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#2c4c4f] transition-colors disabled:opacity-60"
+                                className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
                                 {exporting === 'report' ? '생성 중...' : '실적·계획 .hwpx'}
@@ -286,7 +286,7 @@ const ListView = ({
                                 data-export-photos
                                 onClick={handlePhotosHwpxDownload}
                                 disabled={!!exporting}
-                                className="flex items-center gap-1.5 rounded-xl border border-[#2A4A4D]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#2c4c4f] transition-colors disabled:opacity-60"
+                                className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
                                 {exporting === 'photos' ? '생성 중...' : '사진 통합 .hwpx'}
@@ -296,7 +296,7 @@ const ListView = ({
                                 data-export-roster
                                 onClick={handleRosterHwpxDownload}
                                 disabled={!!exporting}
-                                className="flex items-center gap-1.5 rounded-xl border border-[#2A4A4D]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#2c4c4f] transition-colors disabled:opacity-60"
+                                className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
                                 {exporting === 'roster' ? '생성 중...' : '명단·변경 .hwpx'}
@@ -306,7 +306,7 @@ const ListView = ({
                                 data-export-word
                                 onClick={handleWordDownload}
                                 disabled={!!exporting}
-                                className="flex items-center gap-1.5 rounded-xl border border-[#2A4A4D]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#2c4c4f] transition-colors disabled:opacity-60"
+                                className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileText size={13} className="shrink-0" />
                                 {exporting === 'word' ? '생성 중...' : 'Word(.docx)'}
@@ -316,7 +316,7 @@ const ListView = ({
                             <button
                                 type="button"
                                 onClick={onOpenPreview}
-                                className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#2A4A4D]/[0.07] hover:bg-[#2A4A4D]/[0.12] px-2.5 py-2 text-[12px] font-semibold text-[#2A4A4D] transition-colors"
+                                className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#1E3552]/[0.07] hover:bg-[#1E3552]/[0.12] px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors"
                             >
                                 <Eye size={13} /> A4 미리보기에서 한글·PDF 출력하기
                             </button>
@@ -382,7 +382,7 @@ const ListView = ({
                     type="button"
                     onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                     aria-label="맨 위로"
-                    className="fixed bottom-5 right-5 z-30 w-10 h-10 rounded-full bg-white/90 backdrop-blur-md border border-white shadow-lg text-[#537173] hover:text-[#2A4A4D] hover:bg-white flex items-center justify-center transition-all active:scale-95"
+                    className="fixed bottom-5 right-5 z-30 w-10 h-10 rounded-full bg-white/90 backdrop-blur-md border border-white shadow-lg text-[#47607A] hover:text-[#1E3552] hover:bg-white flex items-center justify-center transition-all active:scale-95"
                 >
                     <ArrowUp size={18} />
                 </button>

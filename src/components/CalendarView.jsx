@@ -88,16 +88,16 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
         >
             {/* Header */}
             <div className="flex items-center justify-between mb-3 px-1">
-                <h2 className="text-[22px] lg:text-[26px] font-bold text-[#203436] tracking-tight">
+                <h2 className="text-[22px] lg:text-[26px] font-bold text-[#1C2B3A] tracking-tight">
                     {format(currentMonth, 'yyyy')}년{' '}
-                    <span className="text-[#2A4A4D]">{format(currentMonth, 'M')}월</span>
+                    <span className="text-[#1E3552]">{format(currentMonth, 'M')}월</span>
                 </h2>
                 <div className="flex items-center gap-1">
                     <button
                         type="button"
                         onClick={() => goMonth(-1)}
                         aria-label="이전 달"
-                        className="p-2 rounded-full text-[#55706f] hover:bg-white hover:text-[#2A4A4D] hover:shadow-md transition-all active:scale-95"
+                        className="p-2 rounded-full text-[#4A6079] hover:bg-white hover:text-[#1E3552] hover:shadow-md transition-all active:scale-95"
                     >
                         <ChevronLeft size={22} />
                     </button>
@@ -105,7 +105,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                         type="button"
                         onClick={() => goMonth(1)}
                         aria-label="다음 달"
-                        className="p-2 rounded-full text-[#55706f] hover:bg-white hover:text-[#2A4A4D] hover:shadow-md transition-all active:scale-95"
+                        className="p-2 rounded-full text-[#4A6079] hover:bg-white hover:text-[#1E3552] hover:shadow-md transition-all active:scale-95"
                     >
                         <ChevronRight size={22} />
                     </button>
@@ -118,7 +118,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                     <div
                         key={day}
                         className={`py-1 ${
-                            i === 0 ? 'text-[#a6554d]' : i === 6 ? 'text-[#4a7391]' : 'text-[#6f8385]'
+                            i === 0 ? 'text-[#B0362B]' : i === 6 ? 'text-[#2E6768]' : 'text-[#6D7C8A]'
                         }`}
                     >
                         {day}
@@ -172,8 +172,8 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                                 className={`jn-cal-num text-[13px] lg:text-[15px] leading-none ${
                                     isToday
                                         ? isSelected
-                                            ? 'font-extrabold text-[#2A4A4D]'
-                                            : 'flex h-6 w-6 items-center justify-center rounded-full bg-[#2A4A4D] text-white font-bold'
+                                            ? 'font-extrabold text-[#1E3552]'
+                                            : 'flex h-6 w-6 items-center justify-center rounded-full bg-[#1E3552] text-white font-bold'
                                         : 'font-medium'
                                 }`}
                             >
@@ -184,14 +184,14 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                                     <i aria-hidden="true" />
                                     <span className="truncate">{label}</span>
                                     {dayLectures.length > 1 && (
-                                        <span className="text-[#6d8785]">+{dayLectures.length - 1}</span>
+                                        <span className="text-[#6D7C8A]">+{dayLectures.length - 1}</span>
                                     )}
                                 </span>
                             )}
                             {photoCount > 0 && (
                                 <span
                                     aria-label={`사진 ${photoCount}장`}
-                                    className="absolute top-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-bold leading-none text-[#5f8f89]"
+                                    className="absolute top-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-bold leading-none text-[#2E6768]"
                                 >
                                     <Camera size={10} />
                                 </span>
@@ -207,7 +207,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
             {/* 같은 날 일정이 2개 이상일 때 선택 모달 */}
             {selectedMultiDate && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-[#102325]/40 backdrop-blur-sm p-3"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-[#101B2A]/40 backdrop-blur-sm p-3"
                     onClick={() => setSelectedMultiDate(null)}
                 >
                     <div
@@ -216,7 +216,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                     >
                         <div className="flex items-center justify-between mb-3 shrink-0">
                             <div className="flex items-center gap-2">
-                                <h3 className="text-lg font-bold text-[#203436]">
+                                <h3 className="text-lg font-bold text-[#1C2B3A]">
                                     {format(selectedMultiDate, 'M월 d일 (E)', { locale: ko })}
                                 </h3>
                                 <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-600">
@@ -278,7 +278,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                                 setSelectedMultiDate(null);
                                 onOpenForm(targetDate);
                             }}
-                            className="mt-3 w-full py-2.5 rounded-xl bg-[#2A4A4D] text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#223E40] active:scale-[0.99] transition-all shrink-0"
+                            className="mt-3 w-full py-2.5 rounded-xl bg-[#1E3552] text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#16283E] active:scale-[0.99] transition-all shrink-0"
                         >
                             <Plus size={16} />
                             이 날짜에 새 일정 추가

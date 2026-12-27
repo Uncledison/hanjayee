@@ -11,8 +11,8 @@ const POLICY_DOCS = [
 ];
 
 const BUSINESS_SLOT = (
-    <div className="rounded-xl border border-dashed border-[#2A4A4D]/20 bg-white/60 px-3 py-2.5 text-[12px] leading-relaxed text-[#4f6869]">
-        <span className="font-semibold text-[#2A4A4D]">[사업자 정보 등록 예정]</span>
+    <div className="rounded-xl border border-dashed border-[#1E3552]/20 bg-white/60 px-3 py-2.5 text-[12px] leading-relaxed text-[#4f6869]">
+        <span className="font-semibold text-[#1E3552]">[사업자 정보 등록 예정]</span>
         <br />
         상호 · 대표자 · 사업자등록번호 · 주소 · 연락처 슬롯 (실제 정보 확정 전까지 비워 두지 않고 표시)
     </div>
@@ -20,7 +20,7 @@ const BUSINESS_SLOT = (
 
 const Section = ({ title, children }) => (
     <section className="space-y-1.5">
-        <h4 className="text-[13px] font-bold text-[#203436]">{title}</h4>
+        <h4 className="text-[13px] font-bold text-[#1C2B3A]">{title}</h4>
         <div className="text-[12.5px] leading-relaxed text-[#4b6365]">{children}</div>
     </section>
 );
@@ -67,7 +67,7 @@ const PrivacyBody = () => (
         <Section title="4. 명단(민감 정보) — 기기 전용 · 암호화 금고">
             주민번호·계좌번호·전화번호·주소가 든 명단은 코드나 서버에 들어가지 않습니다. 금고를 쓰지 않으면 이 기기의
             브라우저(localStorage)에만 저장되고, 금고를 쓰면 브라우저 안에서 금고 비밀번호로 암호화한 뒤 암호문만
-            Supabase에 저장됩니다. <span className="font-semibold text-[#2A4A4D]">금고 비밀번호는 어디에도 저장되지 않아 운영자도 열람할 수 없습니다.</span>
+            Supabase에 저장됩니다. <span className="font-semibold text-[#1E3552]">금고 비밀번호는 어디에도 저장되지 않아 운영자도 열람할 수 없습니다.</span>
         </Section>
         <Section title="5. 얼굴 프로필 · 서명 이미지">
             얼굴 이름 자동 추천의 기준 얼굴 프로필과 보유자 서명 이미지는 모두 이 브라우저에만 저장되며 외부로 전송하지
@@ -90,7 +90,7 @@ const SecurityBody = () => (
         </Section>
         <Section title="2. 명단 암호화 금고">
             금고 비밀번호는 PBKDF2로 키를 파생하고 AES-GCM으로 브라우저 안에서만 암호화합니다. 비밀번호와 파생 키는
-            서버·브라우저 저장소 어디에도 저장되지 않으므로, <span className="font-semibold text-[#2A4A4D]">운영자도 금고 내
+            서버·브라우저 저장소 어디에도 저장되지 않으므로, <span className="font-semibold text-[#1E3552]">운영자도 금고 내
             명단을 열람할 수 없습니다.</span> 비밀번호를 잃으면 복구할 수 없으니 JSON 백업을 함께 보관해 주세요.
         </Section>
         <Section title="3. 기기 전용 데이터">
@@ -118,7 +118,7 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
 
     return (
         <div
-            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-[#102325]/45 backdrop-blur-md p-0 sm:p-4"
+            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md p-0 sm:p-4"
             onClick={onClose}
         >
             <div
@@ -127,20 +127,20 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
                 aria-label="이용약관 · 개인정보처리방침 · 보안 안내"
                 data-policy-modal={doc}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden bg-[#F6F3ED] rounded-t-[28px] sm:rounded-[28px] border border-white/80 shadow-2xl animate-slide-up sm:animate-fade-in"
+                className="w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden bg-[#F6F2EB] rounded-t-[28px] sm:rounded-[28px] border border-white/80 shadow-2xl animate-slide-up sm:animate-fade-in"
             >
                 <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3 border-b border-white/70 shrink-0">
                     <div className="flex items-center gap-2">
-                        <div className="h-8 w-8 rounded-xl bg-[#2A4A4D] text-white flex items-center justify-center">
+                        <div className="h-8 w-8 rounded-xl bg-[#1E3552] text-white flex items-center justify-center">
                             <Lock size={15} />
                         </div>
-                        <h3 className="text-[15px] font-bold text-[#203436]">전수노트 안내</h3>
+                        <h3 className="text-[15px] font-bold text-[#1C2B3A]">전수노트 안내</h3>
                     </div>
                     <button
                         type="button"
                         onClick={onClose}
                         aria-label="안내 닫기"
-                        className="p-2 rounded-full text-[#6a8283] hover:bg-white hover:text-[#203436] transition-colors"
+                        className="p-2 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors"
                     >
                         <X size={18} />
                     </button>
@@ -158,8 +158,8 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
                                 onClick={() => onSelect && onSelect(item.key)}
                                 className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px] font-bold whitespace-nowrap transition-colors ${
                                     doc === item.key
-                                        ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.12)]'
-                                        : 'text-[#68807f] hover:text-[#2A4A4D] hover:bg-white/60'
+                                        ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.12)]'
+                                        : 'text-[#68798A] hover:text-[#1E3552] hover:bg-white/60'
                                 }`}
                             >
                                 <DocIcon size={13} />
@@ -171,7 +171,7 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
 
                 <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-5 py-4 space-y-4">
                     {doc === 'privacy' ? <PrivacyBody /> : doc === 'security' ? <SecurityBody /> : <TermsBody />}
-                    <p className="pt-1 text-[10.5px] text-[#83999a]">최종 개정일 : 2026년 12월 27일 · 전수노트</p>
+                    <p className="pt-1 text-[10.5px] text-[#8393A2]">최종 개정일 : 2026년 12월 27일 · 전수노트</p>
                 </div>
 
                 <div className="px-5 py-3 border-t border-white/70 shrink-0">

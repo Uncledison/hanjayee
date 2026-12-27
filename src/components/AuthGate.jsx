@@ -89,7 +89,7 @@ const AuthGate = ({ auth, children }) => {
                     draggable="false"
                 />
                 <CardTitle>전수노트</CardTitle>
-                <p className="mt-1.5 text-[12.5px] font-semibold text-[#2A4A4D]">가곡전수소 · 한자이</p>
+                <p className="mt-1.5 text-[12.5px] font-semibold text-[#1E3552]">가곡전수소 · 한자이</p>
                 <p className="mt-3 text-sm text-slate-500 leading-relaxed">
                     전수교육 기록장에 오신 것을 환영해요.
                     <br />

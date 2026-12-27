@@ -91,7 +91,7 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
         aria-label="내 계정 메뉴"
         title={nickname || '내 계정'}
         onClick={() => setOpen((v) => !v)}
-        className="relative flex h-[40px] w-[40px] items-center justify-center rounded-full border-2 border-white/90 bg-[#2A4A4D]/[0.08] text-[15px] font-bold text-[#2A4A4D] shadow-[0_4px_12px_-4px_rgba(42,74,77,0.35)] overflow-hidden transition-transform active:scale-95 hover:shadow-[0_6px_16px_-4px_rgba(42,74,77,0.45)]"
+        className="relative flex h-[40px] w-[40px] items-center justify-center rounded-full border-2 border-white/90 bg-[#1E3552]/[0.08] text-[15px] font-bold text-[#1E3552] shadow-[0_4px_12px_-4px_rgba(30,53,82,0.35)] overflow-hidden transition-transform active:scale-95 hover:shadow-[0_6px_16px_-4px_rgba(30,53,82,0.45)]"
       >
         {avatarUrl ? (
           <img src={avatarUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
@@ -101,7 +101,7 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
           <User size={18} strokeWidth={2} />
         )}
         <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-white shadow-sm">
-          <ChevronDown size={10} className="text-[#5b7576]" />
+          <ChevronDown size={10} className="text-[#5C6F82]" />
         </span>
       </button>
 
@@ -112,8 +112,8 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
           className="absolute right-0 mt-2 z-50 w-60 rounded-2xl border border-white/90 bg-white/95 backdrop-blur-2xl p-2 shadow-glass animate-fade-in"
         >
           <div className="px-2.5 py-2 mb-1">
-            <p className="text-[13px] font-bold text-[#203436] truncate">{nickname || '로그인 전'}</p>
-            <p className="mt-0.5 text-[11px] font-medium text-[#7b9192]">{statusLabel}</p>
+            <p className="text-[13px] font-bold text-[#1C2B3A] truncate">{nickname || '로그인 전'}</p>
+            <p className="mt-0.5 text-[11px] font-medium text-[#7A8B9B]">{statusLabel}</p>
           </div>
 
           <button
@@ -124,7 +124,7 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
               setOpen(false);
               onOpenSettings('organization');
             }}
-            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#27474a] hover:bg-[#2A4A4D]/[0.07] transition-colors"
+            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#1E3552] hover:bg-[#1E3552]/[0.07] transition-colors"
           >
             <SettingsIcon size={15} strokeWidth={1.9} />
             내 계정/단체 설정
@@ -142,26 +142,26 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
                 auth.signIn();
               }
             }}
-            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#27474a] hover:bg-[#2A4A4D]/[0.07] transition-colors"
+            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#1E3552] hover:bg-[#1E3552]/[0.07] transition-colors"
           >
             {signedIn ? <LogOut size={15} strokeWidth={1.9} /> : <LogIn size={15} strokeWidth={1.9} />}
             {signedIn ? '로그아웃' : '로그인 (카카오)'}
           </button>
 
           {/* 2차 예정: workspace_id + /admin 관리자 화면 자리 — 지금은 자리만 표시한다 */}
-          <div className="my-1 h-px bg-[#2A4A4D]/[0.08]" />
+          <div className="my-1 h-px bg-[#1E3552]/[0.08]" />
           <div
             role="menuitem"
             aria-disabled="true"
             data-account-admin
             title="2차 예정 — 관리자(/admin)"
-            className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#9aadae] cursor-not-allowed"
+            className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#99A7B5] cursor-not-allowed"
           >
             <span className="flex items-center gap-2">
               <LayoutGrid size={15} strokeWidth={1.9} />
               관리자 (/admin)
             </span>
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#2A4A4D]/[0.06] text-[#7b9192]">2차 예정</span>
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#1E3552]/[0.06] text-[#7A8B9B]">2차 예정</span>
           </div>
         </div>
       )}
@@ -345,7 +345,7 @@ function App() {
                   className="h-10 w-10 lg:h-11 lg:w-11 shrink-0 object-contain drop-shadow-sm"
                   draggable="false"
                 />
-                <h1 className="text-[20px] lg:text-[23px] font-bold tracking-tight text-[#203436] leading-none shrink-0">
+                <h1 className="text-[20px] lg:text-[23px] font-bold tracking-tight text-[#1C2B3A] leading-none shrink-0">
                   전수노트
                 </h1>
                 <span className="jn-badge" data-org-badge title={organizationName}>
@@ -384,8 +384,8 @@ function App() {
                 onClick={() => setView('calendar')}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
                   view === 'calendar'
-                    ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.14)]'
-                    : 'text-[#68807f]'
+                    ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)]'
+                    : 'text-[#68798A]'
                 }`}
               >
                 <Calendar size={14} />
@@ -397,8 +397,8 @@ function App() {
                 onClick={() => setView('list')}
                 className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
                   view === 'list'
-                    ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.14)]'
-                    : 'text-[#68807f]'
+                    ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)]'
+                    : 'text-[#68798A]'
                 }`}
               >
                 <List size={14} />
@@ -448,30 +448,30 @@ function App() {
             </main>
 
             {/* 푸터 — 이용약관 · 개인정보처리방침 · 보안 안내 */}
-            <footer className="mt-6 flex items-center justify-center gap-2.5 text-[11.5px] font-medium text-[#6a8283]">
+            <footer className="mt-6 flex items-center justify-center gap-2.5 text-[11.5px] font-medium text-[#68798A]">
               <button
                 type="button"
                 data-footer-doc="terms"
                 onClick={() => setPolicyDoc('terms')}
-                className="hover:text-[#2A4A4D] transition-colors"
+                className="hover:text-[#1E3552] transition-colors"
               >
                 이용약관
               </button>
-              <span className="text-[#b3c1c0]">·</span>
+              <span className="text-[#C9A45C]/80">·</span>
               <button
                 type="button"
                 data-footer-doc="privacy"
                 onClick={() => setPolicyDoc('privacy')}
-                className="hover:text-[#2A4A4D] transition-colors"
+                className="hover:text-[#1E3552] transition-colors"
               >
                 개인정보처리방침
               </button>
-              <span className="text-[#b3c1c0]">·</span>
+              <span className="text-[#C9A45C]/80">·</span>
               <button
                 type="button"
                 data-footer-doc="security"
                 onClick={() => setPolicyDoc('security')}
-                className="hover:text-[#2A4A4D] transition-colors"
+                className="hover:text-[#1E3552] transition-colors"
               >
                 보안 안내
               </button>

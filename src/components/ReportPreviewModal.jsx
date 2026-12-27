@@ -240,7 +240,7 @@ const ReportPages = ({ model }) => {
             <A4Page pageKey="report-empty">
                 <div style={{ padding: `${A4_PAD_TOP}px ${A4_PAD_X}px`, textAlign: 'center' }}>
                     <h1 style={{ fontSize: 21, fontWeight: 800, marginBottom: 24 }}>{model.title}</h1>
-                    <p style={{ fontSize: 14, color: '#5b6c6d' }}>등록된 강습이 없어 실적 표가 비어 있습니다.</p>
+                    <p style={{ fontSize: 14, color: '#5C6F82' }}>등록된 강습이 없어 실적 표가 비어 있습니다.</p>
                 </div>
             </A4Page>
         );
@@ -318,7 +318,7 @@ const ReportPages = ({ model }) => {
                                 right: 0,
                                 textAlign: 'center',
                                 fontSize: 9.5,
-                                color: '#8a999a',
+                                color: '#8393A2',
                             }}
                         >
                             {pi + 1} / {pages.length}
@@ -595,7 +595,7 @@ const PhotosPages = ({ entries }) => {
             <A4Page pageKey="photos-empty">
                 <div style={{ padding: `${A4_PAD_TOP}px ${A4_PAD_X}px`, textAlign: 'center' }}>
                     <h1 style={{ fontSize: 21, fontWeight: 800, marginBottom: 24 }}>전수장학생 사진</h1>
-                    <p style={{ fontSize: 14, color: '#5b6c6d' }}>
+                    <p style={{ fontSize: 14, color: '#5C6F82' }}>
                         아직 사진이 없습니다. 설정의 전승사진이나 일정 사진을 추가하면 여기에 날짜순으로 실립니다.
                     </p>
                 </div>
@@ -658,7 +658,7 @@ const PhotosPages = ({ entries }) => {
                             right: 0,
                             textAlign: 'center',
                             fontSize: 9.5,
-                            color: '#8a999a',
+                            color: '#8393A2',
                         }}
                     >
                         {pi + 1} / {pages.length}
@@ -800,9 +800,9 @@ const CheckChip = ({ tone = 'ok', icon, children, onClick, title, ...rest }) => 
     const base =
         'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap transition-colors border';
     const tones = {
-        ok: 'bg-[#2A4A4D]/[0.06] border-[#2A4A4D]/10 text-[#2f5557]',
-        warn: 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100',
-        muted: 'bg-white/60 border-white/80 text-[#6a8283]',
+        ok: 'bg-[#1E3552]/[0.06] border-[#1E3552]/10 text-[#2E6768]',
+        warn: 'bg-[#B0362B]/[0.07] border-[#B0362B]/25 text-[#8F2C23] hover:bg-[#B0362B]/[0.13]',
+        muted: 'bg-white/60 border-white/80 text-[#68798A]',
     };
     const cls = `${base} ${tones[tone]} ${onClick ? 'cursor-pointer active:scale-[0.98]' : 'cursor-default'}`;
     if (onClick) {
@@ -1011,8 +1011,8 @@ const ReportPreviewModal = ({
                     <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-600">
                         <Lock size={22} />
                     </div>
-                    <h3 className="text-[15px] font-bold text-[#203436]">명단 금고가 잠겨 있어요</h3>
-                    <p className="mt-2 text-[12.5px] leading-relaxed text-[#5b7576]">
+                    <h3 className="text-[15px] font-bold text-[#1C2B3A]">명단 금고가 잠겨 있어요</h3>
+                    <p className="mt-2 text-[12.5px] leading-relaxed text-[#5C6F82]">
                         명단·변경 문서는 이 기기의 암호화 금고를 열면 미리보기와 출력이 가능합니다.
                         <br />
                         설정에서 금고를 먼저 열어 주세요.
@@ -1065,7 +1065,7 @@ const ReportPreviewModal = ({
     return (
         <>
             <div
-                className="fixed inset-0 z-[70] flex items-stretch sm:items-center justify-center bg-[#102325]/45 backdrop-blur-md sm:p-4"
+                className="fixed inset-0 z-[70] flex items-stretch sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md sm:p-4"
                 data-preview-overlay
                 onClick={onClose}
             >
@@ -1075,19 +1075,19 @@ const ReportPreviewModal = ({
                     aria-label="미리보기 · 전송"
                     data-preview-modal
                     onClick={(e) => e.stopPropagation()}
-                    className="relative w-full sm:max-w-6xl h-[100dvh] sm:h-[94dvh] flex flex-col overflow-hidden bg-[#F3F1EB] sm:rounded-[28px] border border-white/70 shadow-2xl animate-fade-in"
+                    className="relative w-full sm:max-w-6xl h-[100dvh] sm:h-[94dvh] flex flex-col overflow-hidden bg-[#F6F2EB] sm:rounded-[28px] border border-white/70 shadow-2xl animate-fade-in"
                 >
                     {/* 머리글 */}
                     <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-white/70 shrink-0">
                         <div className="flex items-center gap-2.5 min-w-0">
-                            <div className="h-9 w-9 rounded-xl bg-[#2A4A4D] text-white shadow-glass-sm flex items-center justify-center shrink-0">
+                            <div className="h-9 w-9 rounded-xl bg-[#1E3552] text-white shadow-glass-sm flex items-center justify-center shrink-0">
                                 <FileDown size={17} />
                             </div>
                             <div className="min-w-0">
-                                <h2 className="text-[17px] font-bold text-[#203436] leading-tight tracking-tight">
+                                <h2 className="text-[17px] font-bold text-[#1C2B3A] leading-tight tracking-tight">
                                     미리보기 · 전송
                                 </h2>
-                                <p className="text-[11.5px] font-medium text-[#6a8283] truncate">
+                                <p className="text-[11.5px] font-medium text-[#68798A] truncate">
                                     {organizationName} · {model.year}년 전수교육 보고서
                                 </p>
                             </div>
@@ -1097,7 +1097,7 @@ const ReportPreviewModal = ({
                             onClick={onClose}
                             aria-label="미리보기 닫기"
                             data-preview-close
-                            className="p-2 rounded-full text-[#6a8283] hover:bg-white hover:text-[#203436] transition-colors shrink-0"
+                            className="p-2 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0"
                         >
                             <X size={20} />
                         </button>
@@ -1112,15 +1112,15 @@ const ReportPreviewModal = ({
                         {checkPhase === 'checking' ? (
                             <span
                                 data-check-running
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#2A4A4D]/[0.06] border border-[#2A4A4D]/10 px-3 py-1.5 text-[12px] font-semibold text-[#2f5557] whitespace-nowrap"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3552]/[0.06] border border-[#1E3552]/10 px-3 py-1.5 text-[12px] font-semibold text-[#2E6768] whitespace-nowrap"
                             >
                                 <Loader2 size={13} className="animate-spin" />
                                 자동 점검 중… 잠시만 기다려 주세요
                             </span>
                         ) : (
                             <>
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-[#7b9192] shrink-0 mr-0.5">
-                                    <Check size={13} className="text-[#5f8f89]" />
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-[#7A8B9B] shrink-0 mr-0.5">
+                                    <Check size={13} className="text-[#2E6768]" />
                                     자동 점검
                                 </span>
                                 {missingPhotoLectures.length > 0 ? (
@@ -1171,7 +1171,7 @@ const ReportPreviewModal = ({
                         <div
                             role="tablist"
                             aria-label="미리보기 문서"
-                            className="flex items-center gap-1 p-1 rounded-2xl bg-[#2A4A4D]/[0.06] border border-white/70 overflow-x-auto custom-scrollbar self-start max-w-full"
+                            className="flex items-center gap-1 p-1 rounded-2xl bg-[#1E3552]/[0.06] border border-white/70 overflow-x-auto custom-scrollbar self-start max-w-full"
                         >
                             {TABS.map((t) => (
                                 <button
@@ -1188,8 +1188,8 @@ const ReportPreviewModal = ({
                                     }}
                                     className={`rounded-xl px-3.5 sm:px-4 py-2 text-[13px] font-bold whitespace-nowrap transition-all ${
                                         tab === t.key
-                                            ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.14)]'
-                                            : 'text-[#68807f] hover:text-[#2A4A4D]'
+                                            ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)] ring-1 ring-[#C9A45C]/50'
+                                            : 'text-[#68798A] hover:text-[#1E3552]'
                                     }`}
                                 >
                                     {t.label}
@@ -1242,12 +1242,12 @@ const ReportPreviewModal = ({
                                             data-preview-word
                                             onClick={handleWord}
                                             disabled={!!exporting}
-                                            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12.5px] font-semibold text-[#2c4c4f] hover:bg-[#2A4A4D]/[0.06] transition-colors disabled:opacity-60"
+                                            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12.5px] font-semibold text-[#1E3552] hover:bg-[#1E3552]/[0.06] transition-colors disabled:opacity-60"
                                         >
                                             <FileText size={14} />
                                             {exporting === 'word' ? '생성 중...' : 'Word(.docx) 받기'}
                                         </button>
-                                        <p className="px-2.5 pt-1 pb-1 text-[10.5px] leading-relaxed text-[#83999a]">
+                                        <p className="px-2.5 pt-1 pb-1 text-[10.5px] leading-relaxed text-[#8393A2]">
                                             기존 Word 출력은 여기 보조 메뉴로 옮겼습니다.
                                         </p>
                                     </div>
@@ -1259,10 +1259,10 @@ const ReportPreviewModal = ({
                     {/* 본문 — A4 페이지 */}
                     <div
                         ref={bodyScrollRef}
-                        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-5 bg-[#e9eeea]/50"
+                        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-5 bg-[#EEF0F2]/50"
                     >
                         {tabNote && (
-                            <p className="mb-3 text-center text-[11.5px] font-medium text-[#7b9192]">{tabNote}</p>
+                            <p className="mb-3 text-center text-[11.5px] font-medium text-[#7A8B9B]">{tabNote}</p>
                         )}
                         {rosterPrompt && (
                             <div
@@ -1312,12 +1312,12 @@ const ReportPreviewModal = ({
                     {/* 담당자 이메일 — 1차: mailto 안내 (서버 자동 발송은 2차 예정) */}
                     <div className="px-4 sm:px-6 py-3 border-t border-white/70 bg-white/50 shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
                         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#3d5b5d] shrink-0">
-                            <Mail size={14} className="text-[#5f8f89]" />
+                            <Mail size={14} className="text-[#2E6768]" />
                             담당자 이메일 바로 보내기
                         </div>
                         {contactEmail ? (
                             <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                <span className="text-[12px] font-medium text-[#5b7576] truncate max-w-[220px]">
+                                <span className="text-[12px] font-medium text-[#5C6F82] truncate max-w-[220px]">
                                     {contactEmail}
                                 </span>
                                 <a
@@ -1336,14 +1336,14 @@ const ReportPreviewModal = ({
                                     {copied ? <Check size={13} /> : <Copy size={13} />}
                                     {copied ? '복사됨' : '주소 복사'}
                                 </button>
-                                <span className="text-[10.5px] leading-relaxed text-[#83999a]">
+                                <span className="text-[10.5px] leading-relaxed text-[#8393A2]">
                                     메일 앱에 제목·본문이 채워집니다. 만든 파일은 메일 앱에서 직접 첨부해 주세요. (서버 자동
                                     발송은 2차 예정)
                                 </span>
                             </div>
                         ) : (
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[11.5px] leading-relaxed text-[#7b9192]">
+                                <span className="text-[11.5px] leading-relaxed text-[#7A8B9B]">
                                     설정에서 담당자 이메일을 입력하면 메일 앱으로 열 수 있어요. 서버 자동 발송은 2차 예정입니다.
                                 </span>
                                 <button
