@@ -13,6 +13,17 @@
 //   RLS 는 auth.identities.provider_id(서버가 카카오에게 받은 값)로 판별한다 — user_metadata 는 믿지 않는다.
 
 import { supabase } from '../lib/supabase';
+import {
+    extractKakaoUserId,
+    getKakaoNickname,
+    isKakaoIdAllowed,
+    isValidKakaoId,
+    normalizeKakaoId,
+    parseKakaoIdInput,
+} from './kakaoId';
+
+// 회원번호 정규화·검증·추출은 순수 함수 모음(kakaoId.js)에 있다 — 기존 호출부가 그대로 쓰도록 다시 내보낸다.
+export { extractKakaoUserId, getKakaoNickname, isValidKakaoId, normalizeKakaoId, parseKakaoIdInput };
 
 // 잠금 스위치 — Vercel 환경변수 VITE_REQUIRE_AUTH=true 일 때만 로그인 화면으로 감싼다.
 export const AUTH_REQUIRED = import.meta.env.VITE_REQUIRE_AUTH === 'true';
@@ -27,71 +38,6 @@ export const ALLOWED_USERS_TABLE = 'hanjayee_allowed_users';
 //     카카오 인가 주소의 scope 를 이 값으로 덮어쓴다.
 //     (tool.uncledison.com QR SCAN 에서 실서버로 확인한 방법 — 둘 다 넘겨야 한다)
 export const KAKAO_SCOPES = 'profile_nickname profile_image';
-
-// 카카오 회원번호 — 숫자만 (카카오가 발급하는 회원번호, Supabase auth.identities.provider_id 와 같은 값)
-const KAKAO_ID_PATTERN = /^\d{4,20}$/;
-
-// 앞뒤 공백 제거, 'kakao:123' 꼴이면 숫자만 남긴다. (숫자 여부는 isValidKakaoId 로 따로 본다)
-export const normalizeKakaoId = (value) => {
-    if (value === null || value === undefined) return '';
-    let text = String(value).trim();
-    if (/^kakao:/i.test(text)) text = text.slice(text.indexOf(':') + 1).trim();
-    return text;
-};
-
-export const isValidKakaoId = (value) => KAKAO_ID_PATTERN.test(normalizeKakaoId(value));
-
-const candidateKakaoId = (value) => {
-    const id = normalizeKakaoId(value);
-    return isValidKakaoId(id) ? id : '';
-};
-
-// Supabase auth.users 의 user 객체에서 카카오 회원번호(숫자 문자열)를 꺼낸다.
-//   1) identities 중 provider === 'kakao' 의 identity_data.provider_id / sub
-//      — Supabase 가 카카오 /v2/user/me 의 id(숫자)를 그대로 넣어 둔 값.
-//   2) identity.id — GoTrue JSON 의 id 는 provider_id 문자열이다(UUID 인 identity_id 와 다름).
-//      혹시 UUID 가 오면 숫자가 아니므로 건너뛴다.
-//   3) 마지막으로 user_metadata.provider_id / sub — 화면 표시용 폴백.
-//      (허용 판별은 SQL 의 is_hanjayee_allowed() 가 auth.identities.provider_id 로 한다 —
-//       user_metadata 는 사용자가 스스로 고칠 수 있어 판별 근거로 쓰지 않는다)
-export const extractKakaoUserId = (user) => {
-    if (!user) return '';
-    const identities = Array.isArray(user.identities) ? user.identities : [];
-    const kakaoIdentities = identities.filter(
-        (identity) => identity && String(identity.provider || '').toLowerCase() === 'kakao'
-    );
-    for (const identity of kakaoIdentities) {
-        const data = identity.identity_data || {};
-        const candidates = [data.provider_id, data.sub, identity.provider_id, identity.id];
-        for (const candidate of candidates) {
-            const id = candidateKakaoId(candidate);
-            if (id) return id;
-        }
-    }
-
-    const appProvider = String((user.app_metadata && user.app_metadata.provider) || '').toLowerCase();
-    if (appProvider && appProvider !== 'kakao') return '';
-
-    const meta = user.user_metadata || {};
-    const metaCandidates = [meta.provider_id, meta.sub];
-    for (const candidate of metaCandidates) {
-        const id = candidateKakaoId(candidate);
-        if (id) return id;
-    }
-    return '';
-};
-
-// 카카오 프로필 닉네임(표시용)
-export const getKakaoNickname = (user) => {
-    if (!user) return '';
-    const meta = user.user_metadata || {};
-    const direct = meta.name || meta.full_name || meta.nickname || meta.preferred_username || meta.user_name || '';
-    if (direct) return String(direct).trim();
-    const identities = Array.isArray(user.identities) ? user.identities : [];
-    const kakao = identities.find((identity) => identity && String(identity.provider || '').toLowerCase() === 'kakao');
-    const data = (kakao && kakao.identity_data) || {};
-    return String(data.name || data.full_name || data.nickname || data.preferred_username || data.user_name || '').trim();
-};
 
 const errorText = (err) =>
     [err && err.code, err && err.message, err && err.error_description, err && err.error, err && err.details]
@@ -342,17 +288,16 @@ export const checkAllowedKakaoUser = async (kakaoId) => {
     const result = await listAllowedUsers();
     if (!result.tableReady) return { allowed: false, tableReady: false, error: null, kakaoId: normalized };
     if (result.error) return { allowed: false, tableReady: true, error: result.error, kakaoId: normalized };
-    const allowed = result.users.some((user) => user.kakaoId === normalized);
+    const allowed = isKakaoIdAllowed(result.users.map((user) => user.kakaoId), normalized);
     return { allowed, tableReady: true, error: null, kakaoId: normalized };
 };
 
 // 허용 계정 추가 (허용된 계정만 — RLS)
 export const addAllowedUser = async (kakaoId, label = '') => {
-    const normalized = normalizeKakaoId(kakaoId);
-    if (!normalized) return { ok: false, error: '카카오 회원번호를 입력해 주세요.' };
-    if (!isValidKakaoId(normalized)) {
-        return { ok: false, error: '카카오 회원번호는 숫자만 입력해 주세요. (예: 1234567890)' };
-    }
+    // ' 2222 3333 44 ', 전각 숫자, 'kakao:2222333344' 같은 입력도 여기서 ASCII 숫자로 맞춘다.
+    const parsed = parseKakaoIdInput(kakaoId);
+    if (parsed.error) return { ok: false, error: parsed.error };
+    const normalized = parsed.kakaoId;
     const cleanLabel = String(label || '').trim();
     try {
         const { data, error } = await supabase

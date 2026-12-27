@@ -26,9 +26,8 @@ import {
 import {
     AUTH_REQUIRED,
     addAllowedUser,
-    isValidKakaoId,
     listAllowedUsers,
-    normalizeKakaoId,
+    parseKakaoIdInput,
     removeAllowedUser,
 } from '../utils/authAccess';
 import KakaoIdBox from './KakaoIdBox';
@@ -100,19 +99,25 @@ const AuthAccessPanel = ({ auth }) => {
         setSigningOut(false);
     };
 
+    // 입력 칸에는 친 그대로(공백·하이픈·전각 숫자 포함)를 그대로 둔다 — 숫자만 몰래 지우면
+    // 사용자는 "넣었는데 안 들어간다"고 느끼고 빈 칸 때문에 '입력해 주세요' 안내만 보게 된다.
+    // 정규화·검증은 [허용 목록 추가]를 누를 때 parseKakaoIdInput 이 한 번에 한다.
+    const handleNewKakaoIdChange = (e) => {
+        setNewKakaoId(e.target.value);
+        if (error) setError('');
+        if (notice) setNotice('');
+    };
+
     const handleAdd = async () => {
         if (adding) return;
         setNotice('');
         setError('');
-        const kakaoId = normalizeKakaoId(newKakaoId);
-        if (!kakaoId) {
-            setError('카카오 회원번호를 입력해 주세요.');
+        const parsed = parseKakaoIdInput(newKakaoId);
+        if (parsed.error) {
+            setError(parsed.error);
             return;
         }
-        if (!isValidKakaoId(kakaoId)) {
-            setError('카카오 회원번호는 숫자만 입력해 주세요. (예: 1234567890)');
-            return;
-        }
+        const kakaoId = parsed.kakaoId;
         setAdding(true);
         const result = await addAllowedUser(kakaoId, newLabel);
         setAdding(false);
@@ -125,8 +130,8 @@ const AuthAccessPanel = ({ auth }) => {
         setNewLabel('');
         setNotice(
             result.user.label
-                ? `‘${result.user.kakaoId}’ (${result.user.label}) 을 허용 목록에 추가했어요.`
-                : `‘${result.user.kakaoId}’ 을 허용 목록에 추가했어요.`
+                ? `‘${result.user.kakaoId}’ (${result.user.label}) 을 허용 목록에 추가했어요. 이제 그 카카오 계정으로 로그인하면 들어올 수 있어요.`
+                : `‘${result.user.kakaoId}’ 을 허용 목록에 추가했어요. 이제 그 카카오 계정으로 로그인하면 들어올 수 있어요.`
         );
         loadUsers();
     };
@@ -410,6 +415,7 @@ const AuthAccessPanel = ({ auth }) => {
                                     <input
                                         type="text"
                                         inputMode="numeric"
+                                        autoComplete="off"
                                         autoCapitalize="off"
                                         autoCorrect="off"
                                         spellCheck={false}
@@ -417,7 +423,7 @@ const AuthAccessPanel = ({ auth }) => {
                                         aria-label="추가할 카카오 회원번호 (숫자)"
                                         placeholder="카카오 회원번호 (숫자, 예: 1234567890)"
                                         value={newKakaoId}
-                                        onChange={(e) => setNewKakaoId(e.target.value.replace(/[^\d]/g, ''))}
+                                        onChange={handleNewKakaoIdChange}
                                         onKeyDown={(e) => {
                                             if (e.key !== 'Enter') return;
                                             e.preventDefault();
@@ -459,8 +465,9 @@ const AuthAccessPanel = ({ auth }) => {
 
                                 <p className="text-[11px] leading-relaxed text-slate-400">
                                     앱을 쓸 분이 카카오로 로그인하면 화면에 뜨는 「내 카카오 회원번호」(숫자)를
-                                    그대로 넣어 주세요. 그 카카오 계정으로 로그인할 수 있게 돼요. 지금 로그인한
-                                    계정은 실수로 지워지지 않게 보호돼요.
+                                    그대로 넣어 주세요. 공백·하이픈이 섞여 있어도 숫자만 골라서 추가해요.
+                                    추가한 카카오 계정으로 로그인할 수 있게 돼요. 지금 로그인한 계정은 실수로
+                                    지워지지 않게 보호돼요.
                                 </p>
                             </>
                         )}
