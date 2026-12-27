@@ -223,7 +223,7 @@ const PhotoCropModal = ({ photo, subtitle = '', onApply, onClose }) => {
     return (
         <div
             data-crop-backdrop
-            className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-3"
+            className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-3"
             onClick={onClose}
         >
             <div

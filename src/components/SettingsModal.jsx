@@ -191,7 +191,7 @@ const BANK_NAMES = [
 ];
 const BANK_LIST_ID = 'hanjayee-bank-list';
 
-// 「미리보기 · 전송」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
+// 「미리보기」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
 const FOCUS_SELECTORS = {
     vault: '[data-vault-panel]',
     signature: '[data-signature-section]',
@@ -696,7 +696,7 @@ const SettingsModal = ({
     return (
         <>
         <div
-            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-3"
+            className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm p-0 sm:p-3"
             onClick={onClose}
         >
             <div
@@ -742,8 +742,8 @@ const SettingsModal = ({
                             className="block w-full text-sm font-medium !py-2.5 !px-3"
                         />
                         <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
-                            헤더의 <span className="font-semibold text-slate-500">전수노트</span> 옆 배지에 보입니다. 비워 두면
-                            기본값 ‘{DEFAULT_ORGANIZATION_NAME}’으로 나옵니다.
+                            헤더의 <span className="font-semibold text-slate-500">전수노트</span> 옆 배지에 보입니다(PC). 비워 두면
+                            배지를 숨깁니다.
                         </p>
                     </section>
 
@@ -772,7 +772,7 @@ const SettingsModal = ({
                             </p>
                         )}
                         <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
-                            「미리보기 · 전송」에서 이 주소로 메일 앱을 열거나 주소를 복사하는 데 씁니다. 메일에 파일을
+                            「미리보기」에서 이 주소로 메일 앱을 열거나 주소를 복사하는 데 씁니다. 메일에 파일을
                             자동으로 붙여 보내는 서버는 <span className="font-semibold text-slate-500">2차 예정</span>입니다.
                         </p>
                     </section>
@@ -1860,7 +1860,7 @@ const SettingsModal = ({
         {postcodeTarget && (
             <div
                 data-postcode-modal
-                className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-3"
+                className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-3"
                 onClick={closePostcode}
             >
                 <div

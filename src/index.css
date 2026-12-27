@@ -2,10 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
-/* 전수노트 — 애플 글라스모피즘 · 최종 로고 팔레트
-   한지 아이보리(#F6F2EB) + 옅은 청록·석간주·남색 미스트 위에 밀키 프로스트 글라스 카드.
-   주 포인트: 책등 딥 네이비 #1E3552 (호버 #16283E) · 보조: 단청 청록 #2E6768
-   강조: 단청 석간주 #B0362B · 금빛 미세 장식: 황토 골드 #C9A45C */
+/* 전수노트 — 애플 글라스모피즘 · 최종 로고 팔레트 (60:30:10)
+   따뜻한 한지 아이보리(#F8F4EE) 바탕 + 단청 석간주 홍(#A8362B — 주요 액션·교육 점) +
+   책등 딥 네이비(#1E3552 — 구조·글씨·선택일·전체모임 점) + 절제한 단청 청록(#2E6768 — 사진·정상 점검) +
+   황토 골드(#C9A45C)는 아주 얇은 장식선에만. */
 
 @layer base {
   body {
@@ -18,9 +18,10 @@
   --primary-dark: #16283e;
   --primary-hover: #16283e;
   --secondary: #2e6768;
-  --accent: #b0362b;
+  --accent: #a8362b;
+  --accent-dark: #8e2c22;
   --gold: #c9a45c;
-  --background: #f6f2eb;
+  --background: #f8f4ee;
   --surface: rgba(255, 255, 255, 0.74);
   --glass-border: rgba(255, 255, 255, 0.82);
   --text: #1c2b3a;
@@ -41,11 +42,11 @@ body {
   font-family: var(--font-main);
   background-color: var(--background);
   background-image:
-    radial-gradient(1100px 760px at 6% -12%, rgba(254, 251, 246, 0.96) 0%, rgba(254, 251, 246, 0) 62%),
-    radial-gradient(1000px 720px at 102% -4%, rgba(46, 103, 104, 0.1) 0%, rgba(46, 103, 104, 0) 58%),
-    radial-gradient(900px 700px at 90% 104%, rgba(176, 54, 43, 0.055) 0%, rgba(176, 54, 43, 0) 58%),
-    radial-gradient(900px 700px at 2% 102%, rgba(30, 53, 82, 0.075) 0%, rgba(30, 53, 82, 0) 60%),
-    linear-gradient(160deg, #f7f3ec 0%, #f3f1ec 46%, #edf0f2 100%);
+    radial-gradient(1100px 760px at 8% -10%, rgba(255, 252, 247, 0.96) 0%, rgba(255, 252, 247, 0) 62%),
+    radial-gradient(1000px 720px at 100% -6%, rgba(176, 54, 43, 0.065) 0%, rgba(176, 54, 43, 0) 58%),
+    radial-gradient(900px 700px at 88% 102%, rgba(176, 54, 43, 0.05) 0%, rgba(176, 54, 43, 0) 58%),
+    radial-gradient(900px 700px at 0% 100%, rgba(30, 53, 82, 0.05) 0%, rgba(30, 53, 82, 0) 60%),
+    linear-gradient(160deg, #f9f6f0 0%, #f7f2ea 48%, #f3efe9 100%);
   background-attachment: fixed;
   color: var(--text);
   min-height: 100vh;
@@ -109,17 +110,17 @@ body {
   transform: scale(0.97);
 }
 .jn-btn-primary {
-  background: linear-gradient(180deg, #2a4767 0%, #1e3552 100%);
+  background: linear-gradient(180deg, #b74236 0%, #a8362b 100%);
   border-color: rgba(255, 255, 255, 0.22);
   color: #fff;
   box-shadow:
-    0 8px 18px -8px rgba(30, 53, 82, 0.6),
+    0 8px 18px -8px rgba(168, 54, 43, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(201, 164, 92, 0.18);
+    inset 0 0 0 1px rgba(201, 164, 92, 0.2);
 }
 .jn-btn-primary:hover {
-  background: linear-gradient(180deg, #223b58 0%, #16283e 100%);
-  box-shadow: 0 10px 22px -8px rgba(30, 53, 82, 0.65);
+  background: linear-gradient(180deg, #9e3127 0%, #8e2c22 100%);
+  box-shadow: 0 10px 22px -8px rgba(142, 44, 34, 0.6);
 }
 .jn-btn-soft {
   background: rgba(30, 53, 82, 0.07);
@@ -185,7 +186,7 @@ body {
   max-height: 720px;
   right: -12vw;
   top: -18vw;
-  background: radial-gradient(circle at 40% 40%, rgba(46, 103, 104, 0.24), rgba(46, 103, 104, 0) 68%);
+  background: radial-gradient(circle at 40% 40%, rgba(176, 54, 43, 0.1), rgba(176, 54, 43, 0) 68%);
 }
 .jn-app-bg::after {
   width: 42vw;
@@ -194,7 +195,7 @@ body {
   max-height: 660px;
   left: -14vw;
   bottom: -20vw;
-  background: radial-gradient(circle at 55% 45%, rgba(176, 54, 43, 0.12), rgba(176, 54, 43, 0) 68%);
+  background: radial-gradient(circle at 55% 45%, rgba(30, 53, 82, 0.08), rgba(30, 53, 82, 0) 68%);
 }
 
 .jn-header {
@@ -226,12 +227,14 @@ body {
 .jn-cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(56px, 1fr);
   gap: 1px;
   background: rgba(30, 53, 82, 0.12);
   border: 1px solid rgba(30, 53, 82, 0.1);
   border-radius: 18px;
   overflow: hidden;
 }
+/* 모바일 — 달력 카드가 화면 남는 높이를 채우도록 5~6주 행을 균등하게 늘린다 */
 .jn-cal-cell {
   position: relative;
   display: flex;
@@ -266,7 +269,7 @@ body {
   color: #b0362b;
 }
 .jn-cal-cell.is-sat .jn-cal-num {
-  color: #2e6768;
+  color: #1e3552;
 }
 /* 오늘 날짜 — 선택되지 않았을 때만 숫자를 딥 네이비 원 안의 흰 글씨로 보여 준다 */
 .jn-cal-cell.is-today:not(.is-selected) .jn-cal-num {
@@ -285,7 +288,7 @@ body {
   font-size: 10px;
   line-height: 1.3;
   font-weight: 600;
-  color: #2e6768;
+  color: #b0362b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -295,8 +298,30 @@ body {
   width: 4px;
   height: 4px;
   border-radius: 999px;
-  background: #2e6768;
+  background: #b0362b;
   display: inline-block;
+}
+/* 교육 점 — 단청 석간주 홍 / 전체모임 점 — 딥 네이비 */
+.jn-cal-event.is-meet {
+  color: #1e3552;
+}
+.jn-cal-event.is-meet i {
+  background: #1e3552;
+}
+
+/* 모바일 — 달력 카드가 화면 남는 높이를 채우도록 5~6주 행을 균등하게 늘리고, 날짜·점을 조금 더 크게 */
+@media (max-width: 1023.98px) {
+  .jn-cal-grid {
+    flex: 1 1 auto;
+    grid-auto-rows: minmax(60px, 1fr);
+  }
+  .jn-cal-cell {
+    padding-top: 10px;
+  }
+  .jn-cal-event {
+    margin-top: 6px;
+    font-size: 11px;
+  }
 }
 
 /* 스크롤바 */

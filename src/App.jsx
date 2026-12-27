@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { format, startOfMonth, parseISO } from 'date-fns';
-import { Calendar, List, Plus, Play, Settings as SettingsIcon, LogIn, LogOut, User, ChevronDown, LayoutGrid } from 'lucide-react';
+import { Calendar, List, Plus, Play, Settings as SettingsIcon, LogIn, LogOut, User, LayoutGrid } from 'lucide-react';
 import { LectureProvider } from './context/LectureContext';
 import CalendarView from './components/CalendarView';
 import ListView from './components/ListView';
@@ -49,7 +49,7 @@ const avatarUrlOf = (user) => {
 };
 
 // 헤더 우측 원형 아바타 + 드롭다운 — 내 계정/단체 설정 · 로그인/로그아웃 · (2차) 관리자(/admin)
-const AccountMenu = ({ auth, onOpenSettings }) => {
+const AccountMenu = ({ auth, onOpenSettings, organizationName = '' }) => {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
 
@@ -91,17 +91,16 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
         aria-label="내 계정 메뉴"
         title={nickname || '내 계정'}
         onClick={() => setOpen((v) => !v)}
-        className="relative flex h-[40px] w-[40px] items-center justify-center rounded-full border-2 border-white/90 bg-[#1E3552]/[0.08] text-[15px] font-bold text-[#1E3552] shadow-[0_4px_12px_-4px_rgba(30,53,82,0.35)] overflow-hidden transition-transform active:scale-95 hover:shadow-[0_6px_16px_-4px_rgba(30,53,82,0.45)]"
+        className="relative flex h-9 w-9 lg:h-10 lg:w-10 shrink-0 items-center justify-center rounded-full text-[14px] font-bold text-[#1E3552] transition-transform active:scale-95"
       >
-        {avatarUrl ? (
-          <img src={avatarUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-        ) : initial ? (
-          <span>{initial}</span>
-        ) : (
-          <User size={18} strokeWidth={2} />
-        )}
-        <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-white shadow-sm">
-          <ChevronDown size={10} className="text-[#5C6F82]" />
+        <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full border-2 border-white/95 bg-[#1E3552]/[0.08] shadow-[0_4px_12px_-4px_rgba(30,53,82,0.35)]">
+          {avatarUrl ? (
+            <img src={avatarUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+          ) : initial ? (
+            <span>{initial}</span>
+          ) : (
+            <User size={17} strokeWidth={2} />
+          )}
         </span>
       </button>
 
@@ -114,6 +113,11 @@ const AccountMenu = ({ auth, onOpenSettings }) => {
           <div className="px-2.5 py-2 mb-1">
             <p className="text-[13px] font-bold text-[#1C2B3A] truncate">{nickname || '로그인 전'}</p>
             <p className="mt-0.5 text-[11px] font-medium text-[#7A8B9B]">{statusLabel}</p>
+            {organizationName && (
+              <span data-account-org className="jn-badge mt-1.5 max-w-full !px-2 !py-0.5 !text-[11px]">
+                {organizationName}
+              </span>
+            )}
           </div>
 
           <button
@@ -185,7 +189,7 @@ function App() {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingLecture, setEditingLecture] = useState(null);
 
-  // 미리보기 · 전송 모달 · 안내(약관) 모달
+  // 미리보기 모달 · 안내(약관) 모달
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [policyDoc, setPolicyDoc] = useState(null); // null | 'terms' | 'privacy' | 'security'
 
@@ -335,49 +339,55 @@ function App() {
     <AuthGate auth={auth}>
       <LectureProvider>
         <div className="jn-app-bg">
-          <div className="relative z-10 mx-auto w-full max-w-[1400px] px-3 sm:px-5 lg:px-7 pt-3 sm:pt-5 pb-6">
-            {/* 헤더 — 로고 + 전수노트 + 단체 배지 / + 일정 추가 · 미리보기 · 전송 · 아바타 */}
-            <header className="jn-header relative z-40 px-3.5 sm:px-5 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
+          <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-[1400px] flex-col px-3 sm:px-5 lg:px-7 pt-3 sm:pt-5 pb-20 lg:pb-6">
+            {/* 헤더 — (모바일 1줄) 로고 + 전수노트 / 미리보기 · 아바타 · (PC) + 일정 추가 · 단체 배지 */}
+            <header className="jn-header relative z-40 px-3 sm:px-5 py-2 lg:py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 lg:gap-2.5 min-w-0">
                 <img
                   src="/logo-jeonsunote.png"
                   alt="전수노트 로고"
-                  className="h-10 w-10 lg:h-11 lg:w-11 shrink-0 object-contain drop-shadow-sm"
+                  className="h-8 w-8 lg:h-11 lg:w-11 shrink-0 object-contain drop-shadow-sm"
                   draggable="false"
                 />
-                <h1 className="text-[20px] lg:text-[23px] font-bold tracking-tight text-[#1C2B3A] leading-none shrink-0">
+                <h1 className="text-[19px] lg:text-[23px] font-bold tracking-tight text-[#1C2B3A] leading-none shrink-0">
                   전수노트
                 </h1>
-                <span className="jn-badge" data-org-badge title={organizationName}>
-                  {organizationName}
-                </span>
+                {organizationName && (
+                  <span className="hidden lg:inline-flex">
+                    <span className="jn-badge" data-org-badge title={organizationName}>
+                      {organizationName}
+                    </span>
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <button
-                  type="button"
-                  data-header-add
-                  onClick={handleAddClick}
-                  className="jn-btn flex-1 sm:flex-none !py-2.5"
-                >
-                  <Plus size={15} strokeWidth={2.2} />
-                  일정 추가
-                </button>
+              <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+                <div className="hidden lg:block">
+                  <button
+                    type="button"
+                    data-header-add
+                    onClick={handleAddClick}
+                    className="jn-btn !py-2.5"
+                  >
+                    <Plus size={15} strokeWidth={2.2} />
+                    일정 추가
+                  </button>
+                </div>
                 <button
                   type="button"
                   data-header-preview
                   onClick={() => setIsPreviewOpen(true)}
-                  className="jn-btn jn-btn-primary flex-1 sm:flex-none !py-2.5"
+                  className="jn-btn jn-btn-primary !py-2 !px-3 !text-[12.5px] lg:!py-2.5 lg:!px-3.5 lg:!text-[13.5px]"
                 >
-                  <Play size={12} fill="currentColor" strokeWidth={1.5} />
-                  미리보기 · 전송
+                  <Play size={11} fill="currentColor" strokeWidth={1.5} />
+                  미리보기
                 </button>
-                <AccountMenu auth={auth} onOpenSettings={openSettingsSection} />
+                <AccountMenu auth={auth} onOpenSettings={openSettingsSection} organizationName={organizationName} />
               </div>
             </header>
 
             {/* 모바일 탭 — 캘린더 / 목록 */}
-            <div className="lg:hidden mt-3 flex items-center gap-1 p-1 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-glass-sm w-fit">
+            <div className="lg:hidden mt-3.5 flex items-center gap-1 p-1 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-glass-sm w-fit">
               <button
                 type="button"
                 data-mobile-tab="calendar"
@@ -406,12 +416,12 @@ function App() {
               </button>
             </div>
 
-            <main className="mt-3 lg:mt-5">
-              <div className={isDesktop ? 'grid grid-cols-[1.08fr_0.92fr] gap-5 items-start' : 'block'}>
+            <main className="mt-3.5 lg:mt-5 flex flex-1 flex-col lg:block">
+              <div className={isDesktop ? 'grid grid-cols-[1.08fr_0.92fr] gap-5 items-start' : 'flex flex-1 flex-col'}>
                 <section
                   data-pane="calendar"
                   className={`jn-card p-3 sm:p-4 xl:p-5 ${
-                    isDesktop ? '' : view === 'calendar' ? 'block' : 'hidden'
+                    isDesktop ? '' : view === 'calendar' ? 'flex flex-1 flex-col min-h-0' : 'hidden'
                   }`}
                 >
                   <CalendarView
@@ -498,6 +508,7 @@ function App() {
               customSignature={customSignature}
               onOpenSettings={openSettingsSection}
               onEditLecture={handlePreviewEditLecture}
+              suspended={isSettingsOpen}
               onClose={() => setIsPreviewOpen(false)}
             />
           )}
@@ -528,6 +539,18 @@ function App() {
           {policyDoc && (
             <PolicyModal doc={policyDoc} onSelect={setPolicyDoc} onClose={() => setPolicyDoc(null)} />
           )}
+
+          {/* 모바일 — 일정 추가 플로팅 버튼 (엄지손가락 접근성 · PC 헤더 버튼은 lg: 에서만) */}
+          <button
+            type="button"
+            data-fab-add
+            onClick={handleAddClick}
+            aria-label="일정 추가"
+            className="fixed bottom-5 right-5 z-40 inline-flex h-14 items-center gap-1.5 rounded-full bg-[#A8362B] hover:bg-[#8E2C22] pl-4 pr-5 text-[14.5px] font-bold text-white shadow-[0_12px_26px_-8px_rgba(168,54,43,0.65),inset_0_1px_0_rgba(255,255,255,0.22)] transition-transform active:scale-95 lg:hidden"
+          >
+            <Plus size={22} strokeWidth={2.6} />
+            일정 추가
+          </button>
         </div>
       </LectureProvider>
     </AuthGate>

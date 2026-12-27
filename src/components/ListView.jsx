@@ -227,7 +227,7 @@ const ListView = ({
                             {!focusMonth && (
                                 <h3 className="text-[15px] font-bold text-[#1C2B3A] mb-2 px-1 flex items-center justify-between">
                                     <span className="flex items-center gap-2">
-                                        <span className="w-1.5 h-4 bg-[#2E6768] rounded-full" />
+                                        <span className="w-1.5 h-4 bg-[#B0362B] rounded-full" />
                                         {month}
                                     </span>
                                     <span className="text-[11px] font-bold text-[#1E3552] bg-[#1E3552]/[0.07] px-2.5 py-0.5 rounded-full">
@@ -261,7 +261,7 @@ const ListView = ({
                     onClick={() => setMoreOpen((v) => !v)}
                     className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] font-semibold text-[#47607A] hover:text-[#1E3552] hover:bg-white/60 transition-colors"
                 >
-                    더보기 (HWPX · Word)
+                    더보기
                     <ChevronDown size={14} className={`transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
                 </button>
 
@@ -279,7 +279,7 @@ const ListView = ({
                                 className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
-                                {exporting === 'report' ? '생성 중...' : '실적·계획 .hwpx'}
+                                {exporting === 'report' ? '생성 중...' : '실적·계획 한글 다운'}
                             </button>
                             <button
                                 type="button"
@@ -289,7 +289,7 @@ const ListView = ({
                                 className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
-                                {exporting === 'photos' ? '생성 중...' : '사진 통합 .hwpx'}
+                                {exporting === 'photos' ? '생성 중...' : '사진 통합 한글 다운'}
                             </button>
                             <button
                                 type="button"
@@ -299,7 +299,7 @@ const ListView = ({
                                 className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileDown size={13} className="shrink-0" />
-                                {exporting === 'roster' ? '생성 중...' : '명단·변경 .hwpx'}
+                                {exporting === 'roster' ? '생성 중...' : '명단·변경 한글 다운'}
                             </button>
                             <button
                                 type="button"
@@ -309,7 +309,7 @@ const ListView = ({
                                 className="flex items-center gap-1.5 rounded-xl border border-[#1E3552]/10 bg-white/80 hover:bg-white px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors disabled:opacity-60"
                             >
                                 <FileText size={13} className="shrink-0" />
-                                {exporting === 'word' ? '생성 중...' : 'Word(.docx)'}
+                                {exporting === 'word' ? '생성 중...' : '워드 다운'}
                             </button>
                         </div>
                         {onOpenPreview && (
@@ -318,7 +318,7 @@ const ListView = ({
                                 onClick={onOpenPreview}
                                 className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#1E3552]/[0.07] hover:bg-[#1E3552]/[0.12] px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors"
                             >
-                                <Eye size={13} /> A4 미리보기에서 한글·PDF 출력하기
+                                <Eye size={13} /> 미리보기에서 한글·PDF 다운
                             </button>
                         )}
                     </div>
@@ -361,7 +361,7 @@ const ListView = ({
                                     disabled={!!exporting}
                                     className="rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-700 text-xs font-semibold px-3 py-2 transition-colors disabled:opacity-60"
                                 >
-                                    빈 양식으로 출력
+                                    빈 양식 다운
                                 </button>
                             )}
                             <button
@@ -382,7 +382,7 @@ const ListView = ({
                     type="button"
                     onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                     aria-label="맨 위로"
-                    className="fixed bottom-5 right-5 z-30 w-10 h-10 rounded-full bg-white/90 backdrop-blur-md border border-white shadow-lg text-[#47607A] hover:text-[#1E3552] hover:bg-white flex items-center justify-center transition-all active:scale-95"
+                    className="fixed bottom-[92px] right-5 z-30 w-10 h-10 rounded-full bg-white/90 backdrop-blur-md border border-white shadow-lg text-[#47607A] hover:text-[#1E3552] hover:bg-white flex items-center justify-center transition-all active:scale-95"
                 >
                     <ArrowUp size={18} />
                 </button>

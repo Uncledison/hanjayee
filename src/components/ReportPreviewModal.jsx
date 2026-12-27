@@ -44,12 +44,12 @@ const A4_PAD_X = 113; // 30mm 좌우 여백
 const A4_PAD_TOP = 76;
 const A4_PAD_BOTTOM = 57;
 
-// 2부 계획서 서명 — hwpxGenerator 의 배치(한 자 이 (서명) 글자 뒤)를 화면에서 같은 위치로 옮긴다.
-//   서명 상자 6891×3768 hu(68.91×37.68pt) · 서명 칸(폭 124.94pt) 왼쪽에서 77.71pt 지점 · 세로 가운데
+// 2부 계획서 서명 — 미리보기에서는 「한 자 이 (서명)」 글자 상자 정중앙 뒤에 서명이 자연스럽게 겹치도록
+// 글자 상자 기준으로 가운데 맞춤한다. 크기는 hwpxGenerator 의 서명 상자(68.91×37.68pt)와 같은 비율.
+// (실물 .hwpx 의 기본 좌표 46301 / 12310 은 hwpxGenerator.js 에서 그대로 보존한다)
 const PT_TO_PX = 96 / 72;
 const SIG_BOX_W = 68.91 * PT_TO_PX;
 const SIG_BOX_H = 37.68 * PT_TO_PX;
-const SIG_BOX_LEFT_IN_CELL = 77.71 * PT_TO_PX;
 
 const TABS = [
     { key: 'report', label: '실적·계획' },
@@ -157,7 +157,7 @@ const paginateReport = (monthGroups) => {
     // 페이지 본문 높이(px) — 위/아래 여백을 뺀 999px
     const PAGE_BODY = A4_H - A4_PAD_TOP - A4_PAD_BOTTOM;
     const FIRST_FIXED = 22 + 12 + 34 + 10 + 30 + 10; // 제목 + 정보 + 표 머리글
-    const NEXT_FIXED = 20 + 8 + 30 + 8; // 이어지는 쪽 제목 + 표 머리글
+    const NEXT_FIXED = 14 + 4 + 30 + 8; // 이어지는 쪽 「N쪽」 라벨 + 표 머리글
     const FOOTER_RESERVE = 150; // 조례 문구·날짜·귀하 자리
     const pages = [];
     let page = null;
@@ -277,24 +277,32 @@ const ReportPages = ({ model }) => {
                                     }}
                                 >
                                     <div>무형유산 명칭 : {model.heritageTitle}</div>
-                                    <div>
-                                        보유자명 / 전승교육사명 : {formatSpacedName(INSTRUCTORS[0]?.name)} 보유자 ·{' '}
-                                        {formatSpacedName(INSTRUCTORS[1]?.name)} 전승교육사
+                                    {/* 실물 .hwpx 와 같게 — 이름 두 줄이 같은 x 위치에서 시작한다 */}
+                                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                                        <span style={{ whiteSpace: 'nowrap' }}>보유자명/전승교육사명 :</span>
+                                        <span style={{ display: 'flex', flexDirection: 'column' }}>
+                                            {INSTRUCTORS.slice(0, 2).map((instructor) => (
+                                                <span key={instructor.name}>
+                                                    {formatSpacedName(instructor.name)} {instructor.role}
+                                                </span>
+                                            ))}
+                                        </span>
                                     </div>
                                 </div>
                             </>
                         ) : (
-                            <h2
+                            <div
+                                data-page-label
                                 style={{
-                                    fontSize: 13,
-                                    fontWeight: 700,
-                                    textAlign: 'center',
-                                    marginBottom: 8,
-                                    color: '#334748',
+                                    fontSize: 10,
+                                    lineHeight: '14px',
+                                    textAlign: 'right',
+                                    color: '#9AA7B4',
+                                    marginBottom: 4,
                                 }}
                             >
-                                {model.title} (계속)
-                            </h2>
+                                {pi + 1}쪽
+                            </div>
                         )}
 
                         <ReportHeaderTable rows={page.rows} showMonthColumn />
@@ -333,39 +341,36 @@ const ReportPages = ({ model }) => {
 // ───────────────────── 2부 계획서 페이지 ─────────────────────
 
 const SignatureField = ({ src, customSize }) => {
-    // 기본 서명은 HWPX 와 같이 상자에 꽉 채워(원본 그대로), 커스텀 서명은 비율을 지켜 상자 안 가운데
-    let style;
+    // 기본 서명은 HWPX 와 같은 상자 크기로, 커스텀 서명은 비율을 지켜 상자 안 가운데 — 둘 다 글자 정중앙에 겹친다
+    let w = SIG_BOX_W;
+    let h = SIG_BOX_H;
     if (customSize && customSize.width && customSize.height) {
         const fit = Math.min(SIG_BOX_W / customSize.width, SIG_BOX_H / customSize.height);
-        const w = customSize.width * fit;
-        const h = customSize.height * fit;
-        style = {
-            position: 'absolute',
-            left: SIG_BOX_LEFT_IN_CELL + (SIG_BOX_W - w) / 2,
-            top: '50%',
-            marginTop: -h / 2,
-            width: w,
-            height: h,
-            objectFit: 'fill',
-            zIndex: 0,
-            pointerEvents: 'none',
-            userSelect: 'none',
-        };
-    } else {
-        style = {
-            position: 'absolute',
-            left: SIG_BOX_LEFT_IN_CELL,
-            top: '50%',
-            marginTop: -SIG_BOX_H / 2,
-            width: SIG_BOX_W,
-            height: SIG_BOX_H,
-            objectFit: 'fill',
-            zIndex: 0,
-            pointerEvents: 'none',
-            userSelect: 'none',
-        };
+        w = customSize.width * fit;
+        h = customSize.height * fit;
     }
-    return <img src={src} alt="" aria-hidden="true" style={style} draggable="false" />;
+    return (
+        <img
+            src={src}
+            alt=""
+            aria-hidden="true"
+            draggable="false"
+            data-plan-signature
+            style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                marginLeft: -w / 2,
+                marginTop: -h / 2,
+                width: w,
+                height: h,
+                objectFit: 'fill',
+                zIndex: 0,
+                pointerEvents: 'none',
+                userSelect: 'none',
+            }}
+        />
+    );
 };
 
 // 2부 계획서 표 — CSS grid 로 그린다(테이블 고정틀에서 행·열 병합이 꼬이는 문제를 피하고,
@@ -444,17 +449,27 @@ const PlanPage = ({ model, signatureSrc, customSize }) => {
                         justifyContent: 'flex-end',
                     })}
                 >
-                    <SignatureField src={signatureSrc} customSize={customSize} />
                     <span
+                        data-plan-sign-text
                         style={{
                             position: 'relative',
-                            zIndex: 1,
-                            fontSize: 17.5,
-                            fontWeight: 700,
-                            whiteSpace: 'nowrap',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
                         }}
                     >
-                        {signName} (서명)
+                        <SignatureField src={signatureSrc} customSize={customSize} />
+                        <span
+                            style={{
+                                position: 'relative',
+                                zIndex: 1,
+                                fontSize: 17.5,
+                                fontWeight: 700,
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            {signName} (서명)
+                        </span>
                     </span>
                 </div>
 
@@ -798,7 +813,7 @@ const RosterPages = ({ roster }) => {
 
 const CheckChip = ({ tone = 'ok', icon, children, onClick, title, ...rest }) => {
     const base =
-        'inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold whitespace-nowrap transition-colors border';
+        'inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11.5px] sm:text-[12px] font-semibold whitespace-nowrap transition-colors border';
     const tones = {
         ok: 'bg-[#1E3552]/[0.06] border-[#1E3552]/10 text-[#2E6768]',
         warn: 'bg-[#B0362B]/[0.07] border-[#B0362B]/25 text-[#8F2C23] hover:bg-[#B0362B]/[0.13]',
@@ -830,6 +845,7 @@ const ReportPreviewModal = ({
     customSignature = '',
     onOpenSettings,
     onEditLecture,
+    suspended = false,
     onClose,
 }) => {
     const { lectures, getPhotosForLecture } = useLecture();
@@ -901,14 +917,20 @@ const ReportPreviewModal = ({
     const submissionLabel = formatKoreanDate(resolveSubmissionDate(reportSettings));
     const signatureLabel = customSignature ? '내 서명' : '기본 서명';
 
-    // ESC 닫기
+    // ESC 닫기 — 위에 설정 모달이 덮여 있으면(suspended) 미리보기는 닫지 않는다
     useEffect(() => {
+        if (suspended) return undefined;
         const onKey = (e) => {
             if (e.key === 'Escape') onClose();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose]);
+    }, [onClose, suspended]);
+
+    // 금고가 열리면(잠금 해제) 앞서 뜸었던 잠금 안내를 거둔다
+    useEffect(() => {
+        if (!rosterLocked) setRosterPrompt(false);
+    }, [rosterLocked]);
 
     const runExport = async (kind, task) => {
         if (exporting) return;
@@ -983,7 +1005,7 @@ const ReportPreviewModal = ({
         ? `mailto:${contactEmail}?subject=${encodeURIComponent(
               `[전수노트] ${model.year}년 전수교육 실적보고서·계획서`
           )}&body=${encodeURIComponent(
-              `${organizationName} ${model.year}년 전수교육 실적보고서·계획서를 보내드립니다.\n\n` +
+              `${organizationName ? `${organizationName} ` : ''}${model.year}년 전수교육 실적보고서·계획서를 보내드립니다.\n\n` +
                   '※ 첨부 파일은 메일 앱에서 직접 첨부해 주세요.'
           )}`
         : '#';
@@ -991,7 +1013,7 @@ const ReportPreviewModal = ({
     const hwpxLabel =
         exporting === tab || (tab === 'roster' && exporting === 'roster')
             ? '생성 중...'
-            : '한글(.hwpx) 받기';
+            : '한글 다운';
 
     const renderPages = () => {
         if (tab === 'report') {
@@ -1026,7 +1048,7 @@ const ReportPreviewModal = ({
                             설정에서 금고 열기
                         </button>
                         <button type="button" onClick={handleBlankRoster} className="jn-btn w-full">
-                            빈 양식 .hwpx 받기
+                            빈 양식 다운
                         </button>
                     </div>
                 </div>
@@ -1065,30 +1087,31 @@ const ReportPreviewModal = ({
     return (
         <>
             <div
-                className="fixed inset-0 z-[70] flex items-stretch sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md sm:p-4"
+                className="fixed inset-0 z-[80] flex items-stretch sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md sm:p-4"
                 data-preview-overlay
                 onClick={onClose}
             >
                 <div
                     role="dialog"
                     aria-modal="true"
-                    aria-label="미리보기 · 전송"
+                    aria-label="미리보기"
                     data-preview-modal
                     onClick={(e) => e.stopPropagation()}
-                    className="relative w-full sm:max-w-6xl h-[100dvh] sm:h-[94dvh] flex flex-col overflow-hidden bg-[#F6F2EB] sm:rounded-[28px] border border-white/70 shadow-2xl animate-fade-in"
+                    className="relative w-full sm:max-w-6xl h-[100dvh] sm:h-[94dvh] flex flex-col overflow-hidden bg-[#F8F4EE] sm:rounded-[28px] border border-white/70 shadow-2xl animate-fade-in"
                 >
                     {/* 머리글 */}
-                    <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-3 border-b border-white/70 shrink-0">
+                    <div className="flex items-center justify-between gap-3 px-4 sm:px-6 pt-3.5 pb-2.5 sm:pt-4 sm:pb-3 border-b border-white/70 shrink-0">
                         <div className="flex items-center gap-2.5 min-w-0">
                             <div className="h-9 w-9 rounded-xl bg-[#1E3552] text-white shadow-glass-sm flex items-center justify-center shrink-0">
                                 <FileDown size={17} />
                             </div>
                             <div className="min-w-0">
                                 <h2 className="text-[17px] font-bold text-[#1C2B3A] leading-tight tracking-tight">
-                                    미리보기 · 전송
+                                    미리보기
                                 </h2>
                                 <p className="text-[11.5px] font-medium text-[#68798A] truncate">
-                                    {organizationName} · {model.year}년 전수교육 보고서
+                                    {organizationName ? `${organizationName} · ` : ''}
+                                    {model.year}년 전수교육 보고서
                                 </p>
                             </div>
                         </div>
@@ -1103,23 +1126,23 @@ const ReportPreviewModal = ({
                         </button>
                     </div>
 
-                    {/* 3초 자동 점검 바 */}
+                    {/* 3초 자동 점검 바 — 모바일은 칩이 잘리지 않게 줄바꿈, PC는 한 줄 가로 스크롤 */}
                     <div
                         data-preview-checkbar
                         data-check-phase={checkPhase}
-                        className="flex items-center gap-2 px-4 sm:px-6 py-2.5 border-b border-white/70 bg-white/40 shrink-0 overflow-x-auto custom-scrollbar"
+                        className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:flex-nowrap px-3 sm:px-6 py-2 sm:py-2.5 border-b border-white/70 bg-white/40 shrink-0 sm:overflow-x-auto custom-scrollbar"
                     >
                         {checkPhase === 'checking' ? (
                             <span
                                 data-check-running
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3552]/[0.06] border border-[#1E3552]/10 px-3 py-1.5 text-[12px] font-semibold text-[#2E6768] whitespace-nowrap"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3552]/[0.06] border border-[#1E3552]/10 px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11.5px] sm:text-[12px] font-semibold text-[#2E6768] whitespace-nowrap"
                             >
                                 <Loader2 size={13} className="animate-spin" />
                                 자동 점검 중… 잠시만 기다려 주세요
                             </span>
                         ) : (
                             <>
-                                <span className="inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-[#7A8B9B] shrink-0 mr-0.5">
+                                <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-[#7A8B9B] shrink-0 sm:mr-0.5">
                                     <Check size={13} className="text-[#2E6768]" />
                                     자동 점검
                                 </span>
@@ -1166,12 +1189,12 @@ const ReportPreviewModal = ({
                         )}
                     </div>
 
-                    {/* 탭 + 출력 버튼 */}
-                    <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 lg:justify-between px-4 sm:px-6 py-3 border-b border-white/70 shrink-0">
+                    {/* 탭 + 출력 버튼 — 모바일은 탭 한 줄 + 버튼 3개 한 줄 균등 배치 */}
+                    <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-2.5 lg:justify-between px-3 sm:px-6 py-2.5 sm:py-3 border-b border-white/70 shrink-0">
                         <div
                             role="tablist"
                             aria-label="미리보기 문서"
-                            className="flex items-center gap-1 p-1 rounded-2xl bg-[#1E3552]/[0.06] border border-white/70 overflow-x-auto custom-scrollbar self-start max-w-full"
+                            className="flex w-full lg:w-auto items-center gap-1 p-1 rounded-2xl bg-[#1E3552]/[0.06] border border-white/70"
                         >
                             {TABS.map((t) => (
                                 <button
@@ -1186,7 +1209,7 @@ const ReportPreviewModal = ({
                                         setMoreOpen(false);
                                         if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
                                     }}
-                                    className={`rounded-xl px-3.5 sm:px-4 py-2 text-[13px] font-bold whitespace-nowrap transition-all ${
+                                    className={`flex-1 lg:flex-none rounded-xl px-2 sm:px-4 py-2 text-[12.5px] sm:text-[13px] font-bold whitespace-nowrap transition-all ${
                                         tab === t.key
                                             ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)] ring-1 ring-[#C9A45C]/50'
                                             : 'text-[#68798A] hover:text-[#1E3552]'
@@ -1197,13 +1220,13 @@ const ReportPreviewModal = ({
                             ))}
                         </div>
 
-                        <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap relative">
+                        <div className="flex items-center gap-1.5 sm:gap-2 w-full lg:w-auto">
                             <button
                                 type="button"
                                 data-preview-hwpx
                                 onClick={handleHwpx}
                                 disabled={!!exporting}
-                                className="jn-btn jn-btn-primary !px-3.5 !py-2.5 !text-[13px] disabled:opacity-60"
+                                className="jn-btn jn-btn-primary flex-1 lg:flex-none min-w-0 !px-2.5 sm:!px-3.5 !py-2.5 !text-[12.5px] sm:!text-[13px] disabled:opacity-60"
                             >
                                 {exporting && (exporting === tab || tab === 'roster') ? (
                                     <Loader2 size={14} className="animate-spin" />
@@ -1216,18 +1239,18 @@ const ReportPreviewModal = ({
                                 type="button"
                                 data-preview-pdf
                                 onClick={handlePrint}
-                                className="jn-btn !px-3.5 !py-2.5 !text-[13px]"
+                                className="jn-btn flex-1 lg:flex-none min-w-0 !px-2.5 sm:!px-3.5 !py-2.5 !text-[12.5px] sm:!text-[13px]"
                             >
                                 <Printer size={14} />
-                                PDF 인쇄·저장
+                                PDF 저장
                             </button>
-                            <div className="relative">
+                            <div className="relative flex-1 lg:flex-none min-w-0">
                                 <button
                                     type="button"
                                     data-preview-more
                                     aria-expanded={moreOpen}
                                     onClick={() => setMoreOpen((v) => !v)}
-                                    className="jn-btn jn-btn-soft !px-3 !py-2.5 !text-[13px]"
+                                    className="jn-btn jn-btn-soft w-full !px-2 sm:!px-3 !py-2.5 !text-[12.5px] sm:!text-[13px]"
                                 >
                                     더보기
                                     <ChevronDown size={14} className={`transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
@@ -1245,10 +1268,10 @@ const ReportPreviewModal = ({
                                             className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2 text-[12.5px] font-semibold text-[#1E3552] hover:bg-[#1E3552]/[0.06] transition-colors disabled:opacity-60"
                                         >
                                             <FileText size={14} />
-                                            {exporting === 'word' ? '생성 중...' : 'Word(.docx) 받기'}
+                                            {exporting === 'word' ? '생성 중...' : '워드 다운'}
                                         </button>
                                         <p className="px-2.5 pt-1 pb-1 text-[10.5px] leading-relaxed text-[#8393A2]">
-                                            기존 Word 출력은 여기 보조 메뉴로 옮겼습니다.
+                                            기존 워드 출력은 여기 보조 메뉴로 옮겼습니다.
                                         </p>
                                     </div>
                                 )}
@@ -1259,7 +1282,7 @@ const ReportPreviewModal = ({
                     {/* 본문 — A4 페이지 */}
                     <div
                         ref={bodyScrollRef}
-                        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-3 sm:px-6 py-5 bg-[#EEF0F2]/50"
+                        className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2.5 sm:px-6 py-4 sm:py-5 bg-[#EEE9E1]/60"
                     >
                         {tabNote && (
                             <p className="mb-3 text-center text-[11.5px] font-medium text-[#7A8B9B]">{tabNote}</p>
@@ -1286,7 +1309,7 @@ const ReportPreviewModal = ({
                                         onClick={handleBlankRoster}
                                         className="rounded-xl border border-amber-300 bg-white hover:bg-amber-50 text-amber-700 text-xs font-semibold px-3 py-2"
                                     >
-                                        빈 양식으로 출력
+                                        빈 양식 다운
                                     </button>
                                     <button
                                         type="button"
@@ -1310,52 +1333,58 @@ const ReportPreviewModal = ({
                     </div>
 
                     {/* 담당자 이메일 — 1차: mailto 안내 (서버 자동 발송은 2차 예정) */}
-                    <div className="px-4 sm:px-6 py-3 border-t border-white/70 bg-white/50 shrink-0 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
-                        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#3d5b5d] shrink-0">
-                            <Mail size={14} className="text-[#2E6768]" />
-                            담당자 이메일 바로 보내기
-                        </div>
-                        {contactEmail ? (
-                            <div className="flex flex-wrap items-center gap-2 min-w-0">
-                                <span className="text-[12px] font-medium text-[#5C6F82] truncate max-w-[220px]">
-                                    {contactEmail}
-                                </span>
-                                <a
-                                    href={mailtoHref}
-                                    data-preview-mailto
-                                    className="jn-btn jn-btn-soft !px-3 !py-2 !text-[12px]"
-                                >
-                                    메일 앱으로 열기
-                                </a>
-                                <button
-                                    type="button"
-                                    data-preview-copy-email
-                                    onClick={copyEmail}
-                                    className="jn-btn !px-3 !py-2 !text-[12px]"
-                                >
-                                    {copied ? <Check size={13} /> : <Copy size={13} />}
-                                    {copied ? '복사됨' : '주소 복사'}
-                                </button>
-                                <span className="text-[10.5px] leading-relaxed text-[#8393A2]">
-                                    메일 앱에 제목·본문이 채워집니다. 만든 파일은 메일 앱에서 직접 첨부해 주세요. (서버 자동
-                                    발송은 2차 예정)
-                                </span>
+                    <div data-preview-emailbar className="px-4 sm:px-6 py-2.5 sm:py-3 border-t border-white/70 bg-white/50 shrink-0">
+                        <div className="flex items-center justify-between gap-2 sm:gap-3">
+                            <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-[#3d5b5d]">
+                                <Mail size={14} className="shrink-0 text-[#A8362B]" />
+                                <span className="truncate">담당자 이메일 바로 보내기</span>
                             </div>
-                        ) : (
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[11.5px] leading-relaxed text-[#7A8B9B]">
-                                    설정에서 담당자 이메일을 입력하면 메일 앱으로 열 수 있어요. 서버 자동 발송은 2차 예정입니다.
-                                </span>
+                            {contactEmail ? (
+                                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+                                    <span className="hidden sm:inline text-[12px] font-medium text-[#5C6F82] truncate max-w-[220px]">
+                                        {contactEmail}
+                                    </span>
+                                    <a
+                                        href={mailtoHref}
+                                        data-preview-mailto
+                                        className="jn-btn jn-btn-soft !px-2.5 sm:!px-3 !py-1.5 sm:!py-2 !text-[11.5px] sm:!text-[12px]"
+                                    >
+                                        메일 앱으로 열기
+                                    </a>
+                                    <button
+                                        type="button"
+                                        data-preview-copy-email
+                                        onClick={copyEmail}
+                                        className="jn-btn !px-2.5 sm:!px-3 !py-1.5 sm:!py-2 !text-[11.5px] sm:!text-[12px]"
+                                    >
+                                        {copied ? <Check size={13} /> : <Copy size={13} />}
+                                        {copied ? '복사됨' : '주소 복사'}
+                                    </button>
+                                </div>
+                            ) : (
                                 <button
                                     type="button"
                                     data-preview-open-contact
                                     onClick={() => onOpenSettings && onOpenSettings('contact')}
-                                    className="jn-btn !px-3 !py-2 !text-[12px]"
+                                    className="jn-btn shrink-0 !px-2.5 sm:!px-3 !py-1.5 sm:!py-2 !text-[11.5px] sm:!text-[12px]"
                                 >
                                     <SettingsIcon size={13} />
                                     설정에서 이메일 입력
                                 </button>
-                            </div>
+                            )}
+                        </div>
+                        {contactEmail ? (
+                            <>
+                                <p className="mt-1 text-[11px] font-medium text-[#5C6F82] break-all sm:hidden">{contactEmail}</p>
+                                <p className="mt-1 text-[10.5px] leading-snug text-[#8393A2]">
+                                    메일 앱에 제목·본문이 채워집니다. 만든 파일은 메일 앱에서 직접 첨부해 주세요.
+                                    <span className="hidden sm:inline"> (서버 자동 발송은 2차 예정)</span>
+                                </p>
+                            </>
+                        ) : (
+                            <p className="mt-1 text-[10.5px] leading-snug text-[#7A8B9B]">
+                                설정에서 담당자 이메일을 입력하면 메일 앱으로 열 수 있어요. 서버 자동 발송은 2차 예정입니다.
+                            </p>
                         )}
                     </div>
                 </div>

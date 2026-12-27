@@ -28,7 +28,7 @@ const Section = ({ title, children }) => (
 const TermsBody = () => (
     <>
         <Section title="1. 서비스 개요">
-            전수노트(https://jeonsunote.vercel.app)는 가곡전수소 · 한자이의 전수교육 일정·사진·참석자를 기록하고,
+            전수노트(https://jeonsunote.vercel.app)는 전수교육 일정·사진·참석자를 기록하고,
             실적보고서·전수교육 계획서·사진 통합·명단 문서를 한글(.hwpx)·PDF·Word(.docx)로 만들기 위한 기록 도구입니다.
         </Section>
         <Section title="2. 이용">
@@ -118,7 +118,7 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
 
     return (
         <div
-            className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md p-0 sm:p-4"
+            className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-md p-0 sm:p-4"
             onClick={onClose}
         >
             <div
@@ -127,7 +127,7 @@ const PolicyModal = ({ doc = 'terms', onSelect, onClose }) => {
                 aria-label="이용약관 · 개인정보처리방침 · 보안 안내"
                 data-policy-modal={doc}
                 onClick={(e) => e.stopPropagation()}
-                className="w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden bg-[#F6F2EB] rounded-t-[28px] sm:rounded-[28px] border border-white/80 shadow-2xl animate-slide-up sm:animate-fade-in"
+                className="w-full sm:max-w-lg max-h-[88dvh] flex flex-col overflow-hidden bg-[#F8F4EE] rounded-t-[28px] sm:rounded-[28px] border border-white/80 shadow-2xl animate-slide-up sm:animate-fade-in"
             >
                 <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-3 border-b border-white/70 shrink-0">
                     <div className="flex items-center gap-2">

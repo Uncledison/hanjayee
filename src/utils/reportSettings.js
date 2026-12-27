@@ -5,8 +5,9 @@
 //   · planScheduleText        : 내년도 전수교육 계획서 공통 일정 (한 줄)
 //   · planDefaultText         : 계획서 월별 기본 문구 (여러 줄)
 //   · planItems               : 12개월 추가 메모 (빈 문자열이면 없음)
-//   · organizationName        : 헤더 배지에 보이는 단체명 (기본 '가곡전수소 · 한자이')
-//   · contactEmail            : 「미리보기 · 전송」의 담당자 이메일 (1차에서는 mailto 안내에만 사용)
+//   · organizationName        : 헤더 배지에 보이는 단체명 (저장된 값이 없을 때만 기본 '가곡전수소 · 한자이',
+//                               설정에서 비우면 '' → 배지를 숨긴다)
+//   · contactEmail            : 「미리보기」의 담당자 이메일 (1차에서는 mailto 안내에만 사용)
 // 비워 두면 각 기본값으로 되돌아간다.
 
 export const REPORT_SETTINGS_KEY = 'hanjayee_report_settings';
@@ -134,13 +135,13 @@ export const saveReportSettings = (settings) => {
     }
 };
 
-/** 헤더 배지에 보여 줄 단체명 — 비어 있으면 기본값 */
+/** 헤더 배지에 보여 줄 단체명 — 저장된 값이 없으면(undefined) 기본값, 설정에서 비워 둔 '' 이면 빈 문자열(배지 숨김) */
 export const resolveOrganizationName = (settings) => {
-    const value = settings && typeof settings.organizationName === 'string' ? settings.organizationName.trim() : '';
-    return value || DEFAULT_ORGANIZATION_NAME;
+    if (!settings || typeof settings.organizationName !== 'string') return DEFAULT_ORGANIZATION_NAME;
+    return settings.organizationName.trim();
 };
 
-/** 「미리보기 · 전송」에 쓸 담당자 이메일 — 비어 있으면 '' */
+/** 「미리보기」에 쓸 담당자 이메일 — 비어 있으면 '' */
 export const resolveContactEmail = (settings) => {
     const value = settings && typeof settings.contactEmail === 'string' ? settings.contactEmail.trim() : '';
     return value;

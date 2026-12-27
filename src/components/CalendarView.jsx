@@ -81,13 +81,13 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
 
     return (
         <div
-            className="flex flex-col h-full animate-fade-in relative touch-pan-y"
+            className="flex flex-col h-full flex-1 min-h-0 animate-fade-in relative touch-pan-y"
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
             data-calendar-view
         >
             {/* Header */}
-            <div className="flex items-center justify-between mb-3 px-1">
+            <div className="flex items-center justify-between mb-3 px-1 shrink-0">
                 <h2 className="text-[22px] lg:text-[26px] font-bold text-[#1C2B3A] tracking-tight">
                     {format(currentMonth, 'yyyy')}년{' '}
                     <span className="text-[#1E3552]">{format(currentMonth, 'M')}월</span>
@@ -113,12 +113,12 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
             </div>
 
             {/* Weekdays */}
-            <div className="grid grid-cols-7 text-center text-[12px] font-semibold tracking-wide pb-2">
+            <div className="grid grid-cols-7 text-center text-[12px] font-semibold tracking-wide pb-2 shrink-0">
                 {WEEKDAYS.map((day, i) => (
                     <div
                         key={day}
                         className={`py-1 ${
-                            i === 0 ? 'text-[#B0362B]' : i === 6 ? 'text-[#2E6768]' : 'text-[#6D7C8A]'
+                            i === 0 ? 'text-[#B0362B]' : i === 6 ? 'text-[#1E3552]' : 'text-[#6D7C8A]'
                         }`}
                     >
                         {day}
@@ -127,7 +127,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
             </div>
 
             {/* Calendar Grid — 은은한 격자선 */}
-            <div className="jn-cal-grid" role="grid" aria-label={`${format(currentMonth, 'yyyy년 M월')} 달력`}>
+            <div className="jn-cal-grid flex-1" role="grid" aria-label={`${format(currentMonth, 'yyyy년 M월')} 달력`}>
                 {gridDays.map((date, idx) => {
                     const col = idx % 7;
                     const inMonth = isSameMonth(date, currentMonth);
@@ -138,15 +138,18 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                     const photoCount = getDatePhotoCount(dateStr);
                     const isSelected = selectedMonthValid && selectedDate === dateStr;
                     const label = hasLecture ? lectureShortLabel(dayLectures[0]) : '';
+                    // 일정 점 색 — 교육은 단청 홍(#B0362B), 전체모임은 딥 네이비(#1E3552)
+                    const eventTone =
+                        String(dayLectures[0]?.category || '').trim() === '전체모임' ? 'is-meet' : 'is-edu';
 
                     if (!inMonth) {
                         return (
                             <div
                                 key={dateStr}
                                 aria-hidden="true"
-                                className="jn-cal-cell is-other min-h-[52px] lg:min-h-[70px]"
+                                className="jn-cal-cell is-other min-h-[56px] lg:min-h-[70px]"
                             >
-                                <span className="jn-cal-num text-[13px] lg:text-[15px] font-medium leading-none">
+                                <span className="jn-cal-num text-[14px] lg:text-[15px] font-medium leading-none">
                                     {format(date, 'd')}
                                 </span>
                             </div>
@@ -162,14 +165,14 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                             aria-pressed={isSelected}
                             aria-label={`${format(date, 'M월 d일')}${hasLecture ? `, 강습 ${dayLectures.length}건` : ''}`}
                             onClick={() => handleDateClick(date)}
-                            className={`jn-cal-cell min-h-[52px] lg:min-h-[70px] ${
+                            className={`jn-cal-cell min-h-[56px] lg:min-h-[70px] ${
                                 col === 0 ? 'is-sun' : ''
                             } ${col === 6 ? 'is-sat' : ''} ${isToday ? 'is-today' : ''} ${
                                 isSelected ? 'is-selected' : ''
                             }`}
                         >
                             <span
-                                className={`jn-cal-num text-[13px] lg:text-[15px] leading-none ${
+                                className={`jn-cal-num text-[14px] lg:text-[15px] leading-none ${
                                     isToday
                                         ? isSelected
                                             ? 'font-extrabold text-[#1E3552]'
@@ -180,7 +183,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
                                 {format(date, 'd')}
                             </span>
                             {hasLecture && (
-                                <span className="jn-cal-event">
+                                <span className={`jn-cal-event ${eventTone}`}>
                                     <i aria-hidden="true" />
                                     <span className="truncate">{label}</span>
                                     {dayLectures.length > 1 && (
@@ -207,7 +210,7 @@ const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selecte
             {/* 같은 날 일정이 2개 이상일 때 선택 모달 */}
             {selectedMultiDate && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-[#101B2A]/40 backdrop-blur-sm p-3"
+                    className="fixed inset-0 z-[70] flex items-center justify-center bg-[#101B2A]/40 backdrop-blur-sm p-3"
                     onClick={() => setSelectedMultiDate(null)}
                 >
                     <div
