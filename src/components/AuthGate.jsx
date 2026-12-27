@@ -1,11 +1,15 @@
-// 한자이 강습일지 · 접근 잠금 화면 (카카오 로그인 + 허용 계정 확인)
+// 한자이 강습일지 · 접근 잠금 화면 (카카오 로그인 + 카카오 회원번호 허용 목록 확인)
 //
 // · AUTH_REQUIRED(Vercel 환경변수 VITE_REQUIRE_AUTH=true)가 켜져 있을 때만 앱을 감싼다.
 //   꺼져 있으면(지금 기본값) children 을 그대로 그린다 — 앱은 예전과 똑같이 동작한다.
 // · 어르신이 직접 보는 화면이라 글자를 크게, 버튼은 하나씩 두고, 문장은 짧게 쓴다.
+// · 아직 허용되지 않은 계정에는 「내 카카오 회원번호」를 크게 보여 주고 [복사] 버튼을 둔다.
+//   그 숫자를 관리자에게 전달하면 관리자가 앱의 설정 → 「접근 잠금 · 허용 계정」에서 추가한다.
+//   (허용 계정 표가 아직 없는 table-missing 상태에서도 회원번호와 [복사] 는 그대로 보여 준다)
 
 import { AlertCircle, Loader2, LogOut, RefreshCw } from 'lucide-react';
 import { AUTH_REQUIRED } from '../utils/authAccess';
+import KakaoIdBox from './KakaoIdBox';
 
 // 카카오톡 말풍선 모양 (카카오 노랑 버튼 안에 검은 아이콘)
 const KakaoBubble = () => (
@@ -30,15 +34,6 @@ const Card = ({ status, children }) => (
 
 const CardTitle = ({ children }) => (
     <h1 className="text-xl font-bold text-slate-800 tracking-tight leading-snug">{children}</h1>
-);
-
-const EmailChip = ({ email }) => (
-    <p
-        data-auth-email
-        className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-700 break-all"
-    >
-        {email || '(이메일 없음)'}
-    </p>
 );
 
 const LogoutButton = ({ onClick, label = '로그아웃' }) => (
@@ -128,18 +123,22 @@ const AuthGate = ({ auth, children }) => {
         );
     }
 
-    // 로그인은 됐지만 허용 목록에 없는 계정
+    // 로그인은 됐지만 허용 목록에 없는 계정 — 카카오 회원번호를 크게 보여 주고 복사하게 한다
     if (status === 'blocked') {
         return (
             <Card status="blocked">
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-500">
                     <AlertCircle size={26} strokeWidth={1.9} />
                 </div>
-                <CardTitle>허용된 계정만 이용할 수 있어요</CardTitle>
-                <p className="mt-2 text-sm text-slate-500 leading-relaxed">
-                    관리자에게 아래 이메일 추가를 요청해 주세요.
+                <CardTitle>아직 허용되지 않은 계정이에요</CardTitle>
+                <KakaoIdBox
+                    size="large"
+                    kakaoId={auth && auth.kakaoId}
+                    nickname={auth && auth.nickname}
+                />
+                <p data-auth-guidance className="mt-3 text-sm text-slate-600 leading-relaxed">
+                    아직 허용 목록에 등록되지 않은 계정이에요. 위 카카오 회원번호를 관리자에게 전달해 주세요.
                 </p>
-                <EmailChip email={auth && auth.email} />
                 <div className="mt-5">
                     <LogoutButton onClick={() => auth && auth.signOut()} />
                 </div>
@@ -150,27 +149,29 @@ const AuthGate = ({ auth, children }) => {
         );
     }
 
-    // 로그인은 됐지만 카카오에서 이메일이 오지 않은 경우
-    if (status === 'no-email') {
+    // 로그인은 됐지만 카카오 회원번호를 꺼내지 못한 경우 (카카오 계정으로 로그인하지 않은 경우 등)
+    if (status === 'no-id') {
         return (
-            <Card status="no-email">
+            <Card status="no-id">
                 <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-500">
                     <AlertCircle size={26} strokeWidth={1.9} />
                 </div>
-                <CardTitle>계정 이메일을 확인할 수 없어요</CardTitle>
+                <CardTitle>카카오 회원번호를 확인할 수 없어요</CardTitle>
                 <p className="mt-2 text-sm text-slate-500 leading-relaxed">
-                    카카오 로그인 화면에서 ‘카카오계정(이메일)’ 제공에 동의해 주셔야
+                    카카오 계정으로 다시 로그인해 주세요.
                     <br />
-                    허용 여부를 확인할 수 있어요.
+                    로그인 정보에서 카카오 회원번호를 받지 못했어요.
                 </p>
                 <div className="mt-5">
+                    <RetryButton onClick={() => auth && auth.refresh()} />
                     <LogoutButton onClick={() => auth && auth.signOut()} label="로그아웃하고 다시 로그인" />
                 </div>
             </Card>
         );
     }
 
-    // 허용 목록 표(1단계 SQL)가 아직 없는 경우 — 아무도 못 들어오는 상태를 분명히 알린다
+    // 허용 목록 표(1단계 SQL)가 아직 없는 경우 — 아무도 못 들어오는 상태를 분명히 알리고,
+    // 회원번호와 [복사] 는 그대로 보여 준다(관리자가 바로 SQL 에 넣을 수 있게).
     if (status === 'table-missing') {
         return (
             <Card status="table-missing">
@@ -178,14 +179,21 @@ const AuthGate = ({ auth, children }) => {
                     <AlertCircle size={26} strokeWidth={1.9} />
                 </div>
                 <CardTitle>잠금 준비가 아직 덜 되었어요</CardTitle>
-                <p className="mt-2 text-sm text-slate-500 leading-relaxed">
-                    허용 계정 표가 없어서 아무도 들어올 수 없어요.
+                <KakaoIdBox
+                    size="large"
+                    kakaoId={auth && auth.kakaoId}
+                    nickname={auth && auth.nickname}
+                />
+                <p className="mt-3 text-sm text-slate-600 leading-relaxed">
+                    허용 계정 표가 아직 없어요.
                     <br />
-                    관리자가 Supabase SQL Editor 에서{' '}
-                    <span className="font-semibold text-slate-600">supabase/kakao_auth_allowlist.sql</span> 을
-                    실행해 주세요.
+                    관리자가{' '}
+                    <span className="font-semibold text-slate-700">supabase/kakao_auth_allowlist.sql</span> 을
+                    SQL Editor 에서 실행해야 해요.
                 </p>
-                <EmailChip email={auth && auth.email} />
+                <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+                    위 카카오 회원번호를 복사해 관리자에게 전달해 주세요.
+                </p>
                 <div className="mt-5">
                     <RetryButton onClick={() => auth && auth.refresh()} />
                     <LogoutButton onClick={() => auth && auth.signOut()} />
@@ -201,7 +209,12 @@ const AuthGate = ({ auth, children }) => {
                 <AlertCircle size={26} strokeWidth={1.9} />
             </div>
             <CardTitle>잠금 상태를 확인하지 못했어요</CardTitle>
-            <p className="mt-2 text-sm text-slate-500 leading-relaxed">{auth && auth.error}</p>
+            <KakaoIdBox
+                size="large"
+                kakaoId={auth && auth.kakaoId}
+                nickname={auth && auth.nickname}
+            />
+            <p className="mt-3 text-sm text-slate-500 leading-relaxed">{auth && auth.error}</p>
             <div className="mt-5">
                 <RetryButton onClick={() => auth && auth.refresh()} />
                 <LogoutButton onClick={() => auth && auth.signOut()} />

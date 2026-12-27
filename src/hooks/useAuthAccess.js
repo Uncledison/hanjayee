@@ -5,24 +5,26 @@
 //     'signed-out'    로그인 전
 //     'allowed'       로그인됨 + 허용 목록에 있음 → 앱 사용 가능
 //     'blocked'       로그인됨 + 허용 목록에 없음
-//     'no-email'      로그인됨 + 이메일이 오지 않음(카카오 이메일 동의 거부 등)
+//     'no-id'         로그인됨 + 카카오 회원번호를 꺼내지 못함(카카오 계정이 아닌 로그인 등)
 //     'table-missing' 로그인됨 + 허용 목록 표가 아직 없음(1단계 SQL 미실행)
 //     'error'         확인 중 오류(네트워크 등)
 //
+// · 열쇠는 이메일이 아니라 카카오 회원번호(숫자, provider_id)다.
 // · AUTH_REQUIRED(VITE_REQUIRE_AUTH) 가 꺼져 있어도 이 훅은 늘 살아 있다.
 //   설정 화면에서 [카카오 로그인으로 테스트]로 로그인 상태·허용 여부를 미리 확인할 수 있게.
 // · 여기서 하는 확인은 화면 잠금용이다. 실제 데이터 보호는 Supabase RLS(2단계 SQL)가 한다.
 // · onAuthStateChange 콜백 안에서는 supabase 쿼리를 부르지 않는다(데드락 방지).
 //   세션만 바꾸고, 허용 여부 확인은 아래 effect 가 한다.
 // · effect 본문에서 setState 를 바로 부르지 않는다(react-hooks/set-state-in-effect).
-//   "확인 중" 상태는 verify.email 과 지금 이메일을 비교해서 계산한다.
+//   "확인 중" 상태는 verify.kakaoId 와 지금 회원번호를 비교해서 계산한다.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import {
-    checkAllowedEmail,
+    checkAllowedKakaoUser,
     cleanAuthUrl,
-    getUserEmail,
+    extractKakaoUserId,
+    getKakaoNickname,
     readAuthUrlError,
     signInWithKakao,
     signOutKakao,
@@ -31,8 +33,8 @@ import {
 const hasAuthClient = () =>
     !!(supabase && supabase.auth && typeof supabase.auth.getSession === 'function');
 
-// 마지막 확인 결과 (어느 이메일의 결과인지 함께 둔다)
-const EMPTY_VERIFY = { email: '', loading: false, allowed: false, tableReady: true, error: null };
+// 마지막 확인 결과 (어느 회원번호의 결과인지 함께 둔다)
+const EMPTY_VERIFY = { kakaoId: '', loading: false, allowed: false, tableReady: true, error: null };
 
 export const useAuthAccess = () => {
     // session: undefined = 아직 읽기 전, null = 로그아웃, 객체 = 로그인됨
@@ -75,18 +77,18 @@ export const useAuthAccess = () => {
         };
     }, []);
 
-    // 2) 로그인한 계정의 이메일이 허용 목록에 있는지 확인 (결과는 비동기로만 반영)
+    // 2) 로그인한 카카오 회원번호가 허용 목록에 있는지 확인 (결과는 비동기로만 반영)
     const sessionUserId = session && session.user ? session.user.id : null;
-    const sessionEmail = session ? getUserEmail(session.user) : '';
+    const sessionKakaoId = session ? extractKakaoUserId(session.user) : '';
 
     useEffect(() => {
-        if (!sessionEmail) return undefined;
+        if (!sessionKakaoId) return undefined;
         let cancelled = false;
 
-        checkAllowedEmail(sessionEmail).then((res) => {
+        checkAllowedKakaoUser(sessionKakaoId).then((res) => {
             if (cancelled) return;
             setVerify({
-                email: sessionEmail,
+                kakaoId: sessionKakaoId,
                 loading: false,
                 allowed: !!res.allowed,
                 tableReady: res.tableReady !== false,
@@ -97,7 +99,7 @@ export const useAuthAccess = () => {
         return () => {
             cancelled = true;
         };
-    }, [sessionEmail, sessionUserId, attempt]);
+    }, [sessionKakaoId, sessionUserId, attempt]);
 
     const refresh = useCallback(() => {
         setAttempt((n) => n + 1);
@@ -121,22 +123,24 @@ export const useAuthAccess = () => {
         setSignInError(null);
         setUrlError(null);
         setSession(null);
+        setVerify(EMPTY_VERIFY);
     }, []);
 
     const sessionLoading = session === undefined;
     const signedIn = !!session;
     const user = (session && session.user) || null;
-    const email = sessionEmail;
+    const kakaoId = sessionKakaoId;
+    const nickname = session ? getKakaoNickname(session.user) : '';
 
-    // 지금 이메일에 대한 확인 결과 (아직 없으면 null → 확인 중)
-    const checked = sessionEmail && verify.email === sessionEmail ? verify : null;
+    // 지금 회원번호에 대한 확인 결과 (아직 없으면 null → 확인 중)
+    const checked = sessionKakaoId && verify.kakaoId === sessionKakaoId ? verify : null;
     const tableReady = checked ? checked.tableReady !== false : true;
     const error = checked ? checked.error : null;
 
     let status = 'loading';
     if (sessionLoading) status = 'loading';
     else if (!signedIn) status = 'signed-out';
-    else if (!email) status = 'no-email';
+    else if (!kakaoId) status = 'no-id';
     else if (!checked) status = 'loading';
     else if (checked.error) status = 'error';
     else if (checked.tableReady === false) status = 'table-missing';
@@ -145,7 +149,7 @@ export const useAuthAccess = () => {
 
     const loading = status === 'loading';
     const allowed = status === 'allowed';
-    const missingEmail = status === 'no-email';
+    const missingKakaoId = status === 'no-id';
 
     return useMemo(
         () => ({
@@ -153,10 +157,11 @@ export const useAuthAccess = () => {
             loading,
             signedIn,
             user,
-            email,
+            kakaoId,
+            nickname,
             allowed,
             tableReady,
-            missingEmail,
+            missingKakaoId,
             error,
             urlError,
             signInBusy,
@@ -171,10 +176,11 @@ export const useAuthAccess = () => {
             loading,
             signedIn,
             user,
-            email,
+            kakaoId,
+            nickname,
             allowed,
             tableReady,
-            missingEmail,
+            missingKakaoId,
             error,
             urlError,
             signInBusy,

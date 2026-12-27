@@ -2,8 +2,12 @@
 //
 // · 잠금 상태(켜짐 / 준비 중)와 지금 로그인한 카카오 계정을 보여 준다.
 // · 아직 잠금을 켜기 전에도 [카카오 로그인으로 테스트]로 로그인·허용 여부를 미리 확인할 수 있다.
-// · 허용된 계정으로 로그인했으면, 허용 목록(hanjayee_allowed_users)에 엄마·강사 이메일을
-//   여기서 바로 추가·삭제한다. (관리자 sunrakkim@gmail.com 과 지금 로그인한 계정은 지울 수 없다)
+// · 열쇠는 이메일이 아니라 카카오 회원번호(숫자)다 —
+//     · 허용되지 않은 계정에도 「내 카카오 회원번호」와 [복사] 를 늘 보여 준다.
+//       (허용 계정 표가 아직 없는 table-missing 상태에서도 회원번호는 그대로 보인다)
+//     · 허용된 계정으로 로그인했으면, 허용 목록(hanjayee_allowed_users)에 가족·전수자의
+//       카카오 회원번호를 여기서 바로 추가·삭제한다.
+//     · 지금 로그인한 계정은 실수로 지울 수 없게 보호되고, 마지막 남은 한 명은 SQL 트리거가 막는다.
 // · 잠금 스위치 자체는 Vercel 환경변수 VITE_REQUIRE_AUTH=true — 화면에서는 바꾸지 않는다.
 
 import { useCallback, useEffect, useState } from 'react';
@@ -21,12 +25,13 @@ import {
 } from 'lucide-react';
 import {
     AUTH_REQUIRED,
-    SUPER_ADMIN_EMAIL,
     addAllowedUser,
+    isValidKakaoId,
     listAllowedUsers,
-    normalizeEmail,
+    normalizeKakaoId,
     removeAllowedUser,
 } from '../utils/authAccess';
+import KakaoIdBox from './KakaoIdBox';
 
 const AuthAccessPanel = ({ auth }) => {
     const [open, setOpen] = useState(false);
@@ -36,10 +41,10 @@ const AuthAccessPanel = ({ auth }) => {
     const [listLoaded, setListLoaded] = useState(false);
     const [listError, setListError] = useState('');
 
-    const [newEmail, setNewEmail] = useState('');
+    const [newKakaoId, setNewKakaoId] = useState('');
     const [newLabel, setNewLabel] = useState('');
     const [adding, setAdding] = useState(false);
-    const [removingEmail, setRemovingEmail] = useState('');
+    const [removingId, setRemovingId] = useState('');
     const [notice, setNotice] = useState('');
     const [error, setError] = useState('');
     const [signingOut, setSigningOut] = useState(false);
@@ -47,7 +52,8 @@ const AuthAccessPanel = ({ auth }) => {
     const status = (auth && auth.status) || 'loading';
     const signedIn = !!(auth && auth.signedIn);
     const allowed = !!(auth && auth.allowed);
-    const currentEmail = (auth && auth.email) || '';
+    const currentKakaoId = (auth && auth.kakaoId) || '';
+    const currentNickname = (auth && auth.nickname) || '';
     const authLoading = status === 'loading';
     const signInBusy = !!(auth && auth.signInBusy);
     const signInMessage = (auth && (auth.signInError || auth.urlError)) || '';
@@ -76,7 +82,7 @@ const AuthAccessPanel = ({ auth }) => {
         return () => {
             cancelled = true;
         };
-    }, [open, signedIn, status, currentEmail]);
+    }, [open, signedIn, status, currentKakaoId]);
 
     const handleSignIn = () => {
         if (!auth || signInBusy) return;
@@ -98,39 +104,49 @@ const AuthAccessPanel = ({ auth }) => {
         if (adding) return;
         setNotice('');
         setError('');
-        const email = normalizeEmail(newEmail);
-        if (!email) {
-            setError('이메일을 입력해 주세요.');
+        const kakaoId = normalizeKakaoId(newKakaoId);
+        if (!kakaoId) {
+            setError('카카오 회원번호를 입력해 주세요.');
+            return;
+        }
+        if (!isValidKakaoId(kakaoId)) {
+            setError('카카오 회원번호는 숫자만 입력해 주세요. (예: 1234567890)');
             return;
         }
         setAdding(true);
-        const result = await addAllowedUser(email, newLabel);
+        const result = await addAllowedUser(kakaoId, newLabel);
         setAdding(false);
         if (!result.ok) {
             if (result.tableReady === false) setTableReady(false);
             setError(result.error || '허용 계정을 추가하지 못했어요.');
             return;
         }
-        setNewEmail('');
+        setNewKakaoId('');
         setNewLabel('');
-        setNotice(`‘${result.user.email}’ 을 허용 목록에 추가했어요.`);
+        setNotice(
+            result.user.label
+                ? `‘${result.user.kakaoId}’ (${result.user.label}) 을 허용 목록에 추가했어요.`
+                : `‘${result.user.kakaoId}’ 을 허용 목록에 추가했어요.`
+        );
         loadUsers();
     };
 
-    const handleRemove = async (email) => {
-        if (removingEmail) return;
+    const handleRemove = async (kakaoId) => {
+        if (removingId) return;
         setNotice('');
         setError('');
-        setRemovingEmail(email);
-        const result = await removeAllowedUser(email);
-        setRemovingEmail('');
+        setRemovingId(kakaoId);
+        const result = await removeAllowedUser(kakaoId);
+        setRemovingId('');
         if (!result.ok) {
             setError(result.error || '허용 계정을 삭제하지 못했어요.');
             return;
         }
-        setNotice(`‘${email}’ 을 허용 목록에서 삭제했어요.`);
+        setNotice(`‘${kakaoId}’ 을 허용 목록에서 삭제했어요.`);
         loadUsers();
     };
+
+    const handleSignInErrorFromAuth = (auth && auth.error) || '';
 
     return (
         <section data-auth-section className="rounded-2xl border border-slate-200 bg-slate-50/70">
@@ -180,44 +196,44 @@ const AuthAccessPanel = ({ auth }) => {
                         <Loader2 size={12} className="animate-spin" /> 계정 확인 중…
                     </p>
                 ) : signedIn ? (
-                    <div
-                        data-auth-account
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2"
-                    >
-                        <div className="min-w-0">
-                            <p className="text-[10px] font-bold text-slate-400">로그인한 카카오 계정</p>
-                            <p
-                                data-auth-email
-                                className="truncate text-xs font-semibold text-slate-700"
-                                title={currentEmail}
-                            >
-                                {currentEmail || '(이메일 없음)'}
-                            </p>
+                    <div data-auth-account className="space-y-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                                <p className="text-[10px] font-bold text-slate-400">로그인한 카카오 계정</p>
+                                <p
+                                    data-auth-nickname
+                                    className="truncate text-xs font-semibold text-slate-700"
+                                    title={currentNickname}
+                                >
+                                    {currentNickname || '(닉네임 없음)'}
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                    data-auth-allowed-badge
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                        allowed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
+                                    }`}
+                                >
+                                    {allowed ? '허용됨' : '허용 안 됨'}
+                                </span>
+                                <button
+                                    type="button"
+                                    data-auth-signout
+                                    onClick={handleSignOut}
+                                    disabled={signingOut}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-50 transition-colors disabled:opacity-60"
+                                >
+                                    {signingOut ? (
+                                        <Loader2 size={11} className="animate-spin" />
+                                    ) : (
+                                        <LogOut size={11} strokeWidth={2} />
+                                    )}
+                                    로그아웃
+                                </button>
+                            </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                                data-auth-allowed-badge
-                                className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                    allowed ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'
-                                }`}
-                            >
-                                {allowed ? '허용됨' : '허용 안 됨'}
-                            </span>
-                            <button
-                                type="button"
-                                data-auth-signout
-                                onClick={handleSignOut}
-                                disabled={signingOut}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-500 hover:bg-slate-50 transition-colors disabled:opacity-60"
-                            >
-                                {signingOut ? (
-                                    <Loader2 size={11} className="animate-spin" />
-                                ) : (
-                                    <LogOut size={11} strokeWidth={2} />
-                                )}
-                                로그아웃
-                            </button>
-                        </div>
+                        <KakaoIdBox size="compact" kakaoId={currentKakaoId} />
                     </div>
                 ) : (
                     <div data-auth-account className="space-y-1.5">
@@ -255,12 +271,11 @@ const AuthAccessPanel = ({ auth }) => {
                             </p>
                         )}
 
-                        {signedIn && status === 'no-email' && (
+                        {signedIn && status === 'no-id' && (
                             <p className="flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700">
                                 <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
                                 <span>
-                                    카카오에서 이메일이 오지 않아 허용 여부를 확인할 수 없어요. 카카오 로그인
-                                    화면에서 ‘카카오계정(이메일)’ 제공에 동의해 주세요.
+                                    카카오 회원번호를 확인할 수 없어요. 카카오 계정으로 다시 로그인해 주세요.
                                 </span>
                             </p>
                         )}
@@ -271,26 +286,31 @@ const AuthAccessPanel = ({ auth }) => {
                                 className="flex items-start gap-1.5 rounded-xl border border-red-100 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-600"
                             >
                                 <AlertCircle size={13} strokeWidth={2} className="mt-px shrink-0" />
-                                <span>{auth && auth.error ? auth.error : '허용 여부를 확인하지 못했어요.'}</span>
+                                <span>{handleSignInErrorFromAuth || '허용 여부를 확인하지 못했어요.'}</span>
                             </p>
                         )}
 
-                        {signedIn && status !== 'no-email' && status !== 'error' && !allowed && (
-                            <p className="flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700">
-                                <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
-                                <span>
-                                    이 계정은 아직 허용 목록에 없어요. 허용된 계정으로 로그인해야 계정을 추가·삭제할
-                                    수 있어요.
-                                </span>
-                            </p>
-                        )}
-
-                        {allowed && !tableReady && (
+                        {signedIn && status === 'table-missing' && (
                             <p className="flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700">
                                 <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
                                 <span>
                                     허용 계정 표가 아직 없어요. Supabase SQL Editor 에서
-                                    supabase/kakao_auth_allowlist.sql 을 실행해 주세요.
+                                    supabase/kakao_auth_allowlist.sql 을 실행해 주세요. 위 「내 카카오
+                                    회원번호」는 지금 복사해 둘 수 있어요.
+                                </span>
+                            </p>
+                        )}
+
+                        {signedIn && status === 'blocked' && (
+                            <p
+                                data-auth-guidance
+                                className="flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700"
+                            >
+                                <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
+                                <span>
+                                    아직 허용 목록에 등록되지 않은 계정이에요. 위 카카오 회원번호를
+                                    관리자에게 전달해 주세요. 관리자가 처음 한 명을 허용 목록에 넣으면,
+                                    허용된 계정으로 로그인해 여기서 가족·전수자를 추가·삭제할 수 있어요.
                                 </span>
                             </p>
                         )}
@@ -300,7 +320,7 @@ const AuthAccessPanel = ({ auth }) => {
                                 <div className="flex items-center justify-between">
                                     <span className="text-xs font-bold text-slate-600">
                                         허용 계정{' '}
-                                        <span className="font-normal text-slate-400">(카카오 이메일)</span>
+                                        <span className="font-normal text-slate-400">(카카오 회원번호)</span>
                                     </span>
                                     <span
                                         data-allowed-count
@@ -336,37 +356,30 @@ const AuthAccessPanel = ({ auth }) => {
                                 ) : (
                                     <ul data-allowed-list className="space-y-1.5">
                                         {users.map((user) => {
-                                            const isAdmin = user.email === SUPER_ADMIN_EMAIL;
-                                            const isSelf = user.email === currentEmail;
-                                            const locked = isAdmin || isSelf;
+                                            const isSelf = user.kakaoId === currentKakaoId;
                                             return (
                                                 <li
-                                                    key={user.email}
-                                                    data-allowed-item={user.email}
+                                                    key={user.kakaoId}
+                                                    data-allowed-item={user.kakaoId}
                                                     className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2"
                                                 >
                                                     <div className="min-w-0">
-                                                        <p className="break-all text-xs font-semibold text-slate-700">
-                                                            {user.email}
+                                                        <p className="break-all font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                                                            {user.kakaoId}
                                                         </p>
                                                         <p className="text-[10px] text-slate-400">
                                                             {[
-                                                                isAdmin ? '관리자' : '',
                                                                 isSelf ? '지금 로그인한 계정' : '',
                                                                 user.label || '',
                                                             ]
                                                                 .filter(Boolean)
-                                                                .join(' · ') || '이름 없음'}
+                                                                .join(' · ') || '메모 없음'}
                                                         </p>
                                                     </div>
-                                                    {locked ? (
+                                                    {isSelf ? (
                                                         <span
                                                             data-allowed-locked
-                                                            title={
-                                                                isAdmin
-                                                                    ? '관리자 계정은 지울 수 없어요'
-                                                                    : '지금 로그인한 계정은 지울 수 없어요'
-                                                            }
+                                                            title="지금 로그인한 계정은 지울 수 없어요"
                                                             className="shrink-0 rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-400"
                                                         >
                                                             보호됨
@@ -374,13 +387,13 @@ const AuthAccessPanel = ({ auth }) => {
                                                     ) : (
                                                         <button
                                                             type="button"
-                                                            data-allowed-remove={user.email}
-                                                            aria-label={`${user.email} 삭제`}
-                                                            onClick={() => handleRemove(user.email)}
-                                                            disabled={removingEmail === user.email}
+                                                            data-allowed-remove={user.kakaoId}
+                                                            aria-label={`${user.kakaoId} 삭제`}
+                                                            onClick={() => handleRemove(user.kakaoId)}
+                                                            disabled={removingId === user.kakaoId}
                                                             className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors disabled:opacity-50"
                                                         >
-                                                            {removingEmail === user.email ? (
+                                                            {removingId === user.kakaoId ? (
                                                                 <Loader2 size={14} className="animate-spin" />
                                                             ) : (
                                                                 <Trash2 size={14} />
@@ -395,29 +408,29 @@ const AuthAccessPanel = ({ auth }) => {
 
                                 <div className="space-y-1.5">
                                     <input
-                                        type="email"
-                                        inputMode="email"
+                                        type="text"
+                                        inputMode="numeric"
                                         autoCapitalize="off"
                                         autoCorrect="off"
                                         spellCheck={false}
-                                        data-allowed-add-email
-                                        aria-label="추가할 카카오 이메일"
-                                        placeholder="추가할 이메일 (예: mother@kakao.com)"
-                                        value={newEmail}
-                                        onChange={(e) => setNewEmail(e.target.value)}
+                                        data-allowed-add-kakao-id
+                                        aria-label="추가할 카카오 회원번호 (숫자)"
+                                        placeholder="카카오 회원번호 (숫자, 예: 1234567890)"
+                                        value={newKakaoId}
+                                        onChange={(e) => setNewKakaoId(e.target.value.replace(/[^\d]/g, ''))}
                                         onKeyDown={(e) => {
                                             if (e.key !== 'Enter') return;
                                             e.preventDefault();
                                             if (!e.nativeEvent.isComposing) handleAdd();
                                         }}
-                                        className="block w-full text-xs font-medium !py-2 !px-2.5"
+                                        className="block w-full font-mono text-xs font-medium !py-2 !px-2.5 tabular-nums"
                                     />
                                     <div className="flex items-center gap-1.5">
                                         <input
                                             type="text"
                                             data-allowed-add-label
-                                            aria-label="이름·메모 (선택)"
-                                            placeholder="이름·메모 (선택, 예: 한자이 보유자)"
+                                            aria-label="메모 (예: 한자이 어머님, 김재락 전승교육사)"
+                                            placeholder="메모 (예: 한자이 어머님, 김재락 전승교육사)"
                                             value={newLabel}
                                             onChange={(e) => setNewLabel(e.target.value)}
                                             onKeyDown={(e) => {
@@ -439,15 +452,15 @@ const AuthAccessPanel = ({ auth }) => {
                                             ) : (
                                                 <Plus size={12} strokeWidth={2.2} />
                                             )}
-                                            추가
+                                            허용 목록 추가
                                         </button>
                                     </div>
                                 </div>
 
                                 <p className="text-[11px] leading-relaxed text-slate-400">
-                                    카카오 계정 이메일을 넣어 주세요. 엄마·강사처럼 이 앱을 쓸 분의 이메일을
-                                    추가하면 그 계정으로 로그인할 수 있어요. 관리자 계정(sunrakkim@gmail.com)과
-                                    지금 로그인한 계정은 실수로 지워지지 않게 보호돼요.
+                                    앱을 쓸 분이 카카오로 로그인하면 화면에 뜨는 「내 카카오 회원번호」(숫자)를
+                                    그대로 넣어 주세요. 그 카카오 계정으로 로그인할 수 있게 돼요. 지금 로그인한
+                                    계정은 실수로 지워지지 않게 보호돼요.
                                 </p>
                             </>
                         )}

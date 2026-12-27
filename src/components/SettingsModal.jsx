@@ -1755,7 +1755,7 @@ const SettingsModal = ({
                         )}
                     </section>
 
-                    {/* 접근 잠금 · 허용 계정 — 카카오 로그인 + 허용 이메일 목록 (잠금 스위치는 Vercel 환경변수) */}
+                    {/* 접근 잠금 · 허용 계정 — 카카오 로그인 + 허용 카카오 회원번호 목록 (잠금 스위치는 Vercel 환경변수) */}
                     <AuthAccessPanel auth={auth} />
                 </div>
 
