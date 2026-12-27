@@ -44,9 +44,15 @@ import {
     ROLE_GROUPS,
     addMemberToGroup,
     defaultRoleLists,
+    flattenRoleTransitions,
     isInstructor,
     moveMemberToGroup,
+    normalizeRoleDate,
     normalizeRoleLists,
+    removeRoleTransition,
+    roleLabelOfKey,
+    setRoleTransition,
+    sortKorean,
 } from '../utils/studentRoles';
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
 import PhotoCropModal from './PhotoCropModal';
@@ -356,12 +362,50 @@ const SettingsModal = ({
     };
 
     // 회원 역할 구분(전수장학생·이수자·전수자) — PC는 끌어다 놓기, 휴대폰은 칩을 눌러 옮기기
-    const memberLists = normalizeRoleLists(roleLists);
+    const memberLists = useMemo(() => normalizeRoleLists(roleLists), [roleLists]);
     const [dragOverRole, setDragOverRole] = useState(null);
     const [moveTargetName, setMoveTargetName] = useState(null);
     const [newMemberName, setNewMemberName] = useState('');
     const [roleNotice, setRoleNotice] = useState('');
     const dragMemberRef = useRef(null);
+
+    // 시행일별 역할 변경(예: 2027-01-01부터 김영미 → 전수자) — 시행일이 되면 그날 이후 일정에 적용된다
+    const roleTransitions = useMemo(() => flattenRoleTransitions(memberLists), [memberLists]);
+    const transitionNames = useMemo(
+        () => sortKorean([...new Set([...memberLists.scholarship, ...memberLists.graduate, ...memberLists.transfer])]),
+        [memberLists]
+    );
+    const [transitionDraft, setTransitionDraft] = useState(() => ({
+        name: '',
+        effectiveFrom: `${new Date().getFullYear() + 1}-01-01`,
+        role: 'transfer',
+    }));
+    const [transitionNotice, setTransitionNotice] = useState('');
+
+    const handleAddTransition = () => {
+        const name = transitionDraft.name;
+        const effectiveFrom = normalizeRoleDate(transitionDraft.effectiveFrom);
+        const role = transitionDraft.role;
+        if (!name) {
+            setTransitionNotice('역할이 바뀔 회원을 먼저 골라 주세요.');
+            return;
+        }
+        if (!effectiveFrom) {
+            setTransitionNotice('시행일을 넣어 주세요.');
+            return;
+        }
+        if (!roleLabelOfKey(role)) {
+            setTransitionNotice('바뀔 역할을 골라 주세요.');
+            return;
+        }
+        onChangeRoleLists(setRoleTransition(memberLists, name, effectiveFrom, role));
+        setTransitionNotice(`‘${name}’ 님은 ${effectiveFrom}부터 ${roleLabelOfKey(role)}입니다.`);
+    };
+
+    const handleRemoveTransition = (name, effectiveFrom) => {
+        onChangeRoleLists(removeRoleTransition(memberLists, name, effectiveFrom));
+        setTransitionNotice(`‘${name}’ 님의 ${effectiveFrom} 역할 변경을 지웠어요.`);
+    };
 
     const handleMoveMember = (name, groupKey) => {
         onChangeRoleLists(moveMemberToGroup(memberLists, name, groupKey));
@@ -426,7 +470,8 @@ const SettingsModal = ({
     const handleResetRoles = () => {
         onChangeRoleLists(defaultRoleLists());
         setMoveTargetName(null);
-        setRoleNotice('회원 역할 구분을 기본값으로 되돌렸어요.');
+        setTransitionNotice('');
+        setRoleNotice('회원 역할 구분과 시행일별 역할 변경을 기본값으로 되돌렸어요.');
     };
 
     // 전승사진 드래그 앤 드랍(PC) — 자식 요소를 오갈 때 깜빡이지 않도록 깊이를 센다
@@ -1369,27 +1414,53 @@ const SettingsModal = ({
                                             </p>
                                         ) : (
                                             <div className="flex flex-wrap gap-1.5">
-                                                {names.map((name) => (
-                                                    <button
-                                                        key={name}
-                                                        type="button"
-                                                        data-role-chip={name}
-                                                        draggable
-                                                        onClick={() =>
-                                                            setMoveTargetName((prev) => (prev === name ? null : name))
-                                                        }
-                                                        onDragStart={(e) => handleChipDragStart(e, name)}
-                                                        onDragEnd={handleChipDragEnd}
-                                                        className={`cursor-grab active:cursor-grabbing select-none rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                                                            moveTargetName === name
-                                                                ? 'border-amber-400 bg-amber-100 text-amber-800'
-                                                                : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50'
-                                                        }`}
-                                                        title="눌러서 옮기거나 끌어다 다른 칸에 놓으세요"
-                                                    >
-                                                        {name}
-                                                    </button>
-                                                ))}
+                                                {names.map((name) => {
+                                                    const future = (memberLists.history && memberLists.history[name]) || [];
+                                                    return (
+                                                        <button
+                                                            key={name}
+                                                            type="button"
+                                                            data-role-chip={name}
+                                                            data-role-chip-transition={
+                                                                future.length > 0
+                                                                    ? future
+                                                                          .map((item) => `${item.effectiveFrom}:${item.role}`)
+                                                                          .join(',')
+                                                                    : undefined
+                                                            }
+                                                            draggable
+                                                            onClick={() =>
+                                                                setMoveTargetName((prev) => (prev === name ? null : name))
+                                                            }
+                                                            onDragStart={(e) => handleChipDragStart(e, name)}
+                                                            onDragEnd={handleChipDragEnd}
+                                                            className={`cursor-grab active:cursor-grabbing select-none rounded-full border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                                                moveTargetName === name
+                                                                    ? 'border-amber-400 bg-amber-100 text-amber-800'
+                                                                    : 'border-slate-200 bg-white text-slate-600 hover:border-amber-300 hover:bg-amber-50'
+                                                            }`}
+                                                            title={
+                                                                future.length > 0
+                                                                    ? `눌러서 옮기거나 끌어다 다른 칸에 놓으세요 · ${future
+                                                                          .map((item) => `${item.effectiveFrom}부터 ${roleLabelOfKey(item.role)}`)
+                                                                          .join(', ')}`
+                                                                    : '눌러서 옮기거나 끌어다 다른 칸에 놓으세요'
+                                                            }
+                                                        >
+                                                            {name}
+                                                            {future.length > 0 && (
+                                                                <span className="ml-1 text-[9px] font-bold text-amber-600">
+                                                                    {future
+                                                                        .map(
+                                                                            (item) =>
+                                                                                `${Number(item.effectiveFrom.slice(0, 4))}~ ${roleLabelOfKey(item.role)}`
+                                                                        )
+                                                                        .join(' / ')}
+                                                                </span>
+                                                            )}
+                                                        </button>
+                                                    );
+                                                })}
                                             </div>
                                         )}
                                     </div>
@@ -1432,6 +1503,116 @@ const SettingsModal = ({
                                 </div>
                             </div>
                         )}
+
+                        {/* 시행일별 역할 변경 — 해가 바뀌며 역할이 바뀌는 회원 (예: 2027-01-01부터 김영미 → 전수자) */}
+                        <div
+                            data-role-history
+                            className="mt-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5"
+                        >
+                            <div className="flex items-center justify-between mb-1.5">
+                                <span className="text-xs font-bold text-slate-600">시행일별 역할 변경</span>
+                                <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                        roleTransitions.length > 0
+                                            ? 'text-amber-600 bg-amber-50'
+                                            : 'text-slate-400 bg-slate-100'
+                                    }`}
+                                >
+                                    {roleTransitions.length}건
+                                </span>
+                            </div>
+                            <p className="text-[11px] leading-relaxed text-slate-400 mb-2">
+                                시행일이 되면 그날 이후 일정·사진 캡션·한글 보고서에 아래 역할이 적용됩니다.
+                                그 전 날짜는 위의 기본 역할(묶음)을 그대로 씁니다.
+                            </p>
+                            {roleTransitions.length === 0 ? (
+                                <p className="text-[11px] text-slate-400">
+                                    아직 시행일이 되면 바뀌는 역할이 없어요.
+                                </p>
+                            ) : (
+                                <div className="space-y-1.5">
+                                    {roleTransitions.map((row) => (
+                                        <div
+                                            key={`${row.name}-${row.effectiveFrom}`}
+                                            data-role-transition={`${row.name}:${row.effectiveFrom}`}
+                                            className="flex items-center gap-1.5 rounded-xl bg-white border border-slate-200 px-2.5 py-1.5"
+                                        >
+                                            <span className="text-[11px] font-bold text-amber-700 tabular-nums">
+                                                {row.effectiveFrom}부터
+                                            </span>
+                                            <span className="text-[11px] font-semibold text-slate-600">{row.name}</span>
+                                            <span className="text-[11px] text-slate-400">→</span>
+                                            <span className="text-[11px] font-bold text-slate-700">{row.label}</span>
+                                            <button
+                                                type="button"
+                                                data-role-transition-remove={`${row.name}:${row.effectiveFrom}`}
+                                                aria-label={`${row.name} ${row.effectiveFrom} 역할 변경 지우기`}
+                                                onClick={() => handleRemoveTransition(row.name, row.effectiveFrom)}
+                                                className="ml-auto p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                            >
+                                                <X size={12} />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <select
+                                    data-role-transition-name
+                                    aria-label="역할이 바뀔 회원"
+                                    value={transitionDraft.name}
+                                    onChange={(e) =>
+                                        setTransitionDraft((prev) => ({ ...prev, name: e.target.value }))
+                                    }
+                                    className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600"
+                                >
+                                    <option value="">회원</option>
+                                    {transitionNames.map((name) => (
+                                        <option key={name} value={name}>
+                                            {name}
+                                        </option>
+                                    ))}
+                                </select>
+                                <input
+                                    type="date"
+                                    data-role-transition-date
+                                    aria-label="시행일"
+                                    value={transitionDraft.effectiveFrom}
+                                    onChange={(e) =>
+                                        setTransitionDraft((prev) => ({ ...prev, effectiveFrom: e.target.value }))
+                                    }
+                                    className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600 tabular-nums"
+                                />
+                                <select
+                                    data-role-transition-role
+                                    aria-label="바뀔 역할"
+                                    value={transitionDraft.role}
+                                    onChange={(e) =>
+                                        setTransitionDraft((prev) => ({ ...prev, role: e.target.value }))
+                                    }
+                                    className="rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600"
+                                >
+                                    {ROLE_GROUPS.map((group) => (
+                                        <option key={group.key} value={group.key}>
+                                            {group.label}
+                                        </option>
+                                    ))}
+                                </select>
+                                <button
+                                    type="button"
+                                    data-role-transition-add
+                                    onClick={handleAddTransition}
+                                    className="inline-flex items-center gap-0.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 hover:bg-slate-800 transition-colors"
+                                >
+                                    <Plus size={11} strokeWidth={2.2} /> 추가
+                                </button>
+                            </div>
+                            {transitionNotice && (
+                                <p data-role-transition-notice className="mt-1.5 text-[11px] font-medium text-slate-500">
+                                    {transitionNotice}
+                                </p>
+                            )}
+                        </div>
 
                         <div className="mt-2.5 flex items-center gap-1.5">
                             <input

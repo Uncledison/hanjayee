@@ -1057,7 +1057,8 @@ const isEventCategory = (category) => {
 };
 
 const buildLecturePhotoCaption = (lecture, photo, roleLists) => {
-    const base = formatRoleCaption(photo && photo.attendee_name, roleLists);
+    // 역할은 그 사진이 붙은 강의 날짜 기준 — 2026년 '김영미 전수장학생', 2027년부터 '김영미 전수자'
+    const base = formatRoleCaption(photo && photo.attendee_name, roleLists, lecture && lecture.date);
     const place = String((lecture && lecture.location) || '').trim();
     if (place && isEventCategory(lecture && lecture.category)) return `${base} (${place})`;
     return base;
