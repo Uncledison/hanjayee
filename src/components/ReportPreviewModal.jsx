@@ -16,6 +16,11 @@ import {
     Copy,
     Lock,
     Settings as SettingsIcon,
+    Pencil,
+    ImagePlus,
+    Camera,
+    RefreshCw,
+    UserPlus,
 } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import {
@@ -27,7 +32,7 @@ import {
 import { downloadWordFile } from '../utils/wordGenerator';
 import { resolvePlanSettings, resolveSubmissionDate, resolveOrganizationName } from '../utils/reportSettings';
 import { emptyRoster, normalizeRoster } from '../utils/rosterStorage';
-import { INSTRUCTORS } from '../utils/studentRoles';
+import { INSTRUCTORS, normalizeRoleLists, isInstructor } from '../utils/studentRoles';
 import {
     attendeeListOf,
     formatDotDate,
@@ -36,6 +41,9 @@ import {
     lecturePhotoCaption,
 } from '../utils/reportHelpers';
 import { resolveSignatureSrc } from '../utils/signatureProcessor';
+import { compressImage } from '../utils/imageCompress';
+import { HERITAGE_PHOTO_MAX_SIZE } from '../utils/heritagePhotos';
+import SignatureSettingsSection from './SignatureSettingsSection';
 
 // A4(210×297mm)을 96dpi CSS 픽셀로 — 794×1123px. 인쇄에서도 같은 px 이 그대로 A4 가 된다.
 const A4_W = 794;
@@ -133,6 +141,7 @@ const buildReportModel = (lectures, reportSettings, roster) => {
         const attendees = attendeeListOf(lecture).join(', ');
         byMonth.get(month).push({
             id: lecture.id,
+            lecture,
             dateStr: String(lecture.date || '').slice(5, 10),
             timeStr: `${lecture.startTime || ''} ~ ${lecture.endTime || ''}`.trim(),
             locationStr: lecture.location || '',
@@ -193,47 +202,306 @@ const paginateReport = (monthGroups) => {
     return pages;
 };
 
+// ───────────────────── 인라인 참석 명단 편집기 ─────────────────────
+
+const parseCustomNames = (text) =>
+    String(text || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+// 문서 작성 화면 안에서 바로 쓰는 참석 명단 편집 — 추가·제거·토글 후 「저장」을 누르면
+// 그 강의 데이터(attendees·customAttendees)를 고쳐 문서 표와 한글·PDF 출력에 그대로 반영된다.
+const AttendeeEditor = ({ lecture, roleLists, saving = false, error = '', onClose, onSave }) => {
+    const lists = normalizeRoleLists(roleLists);
+    const groups = useMemo(
+        () => [
+            { key: 'instructor', label: '강사', names: INSTRUCTORS.map((i) => i.name) },
+            { key: 'scholarship', label: '전수장학생', names: lists.scholarship },
+            { key: 'graduate', label: '이수자', names: lists.graduate },
+            { key: 'transfer', label: '전수자', names: lists.transfer },
+        ],
+        [lists.scholarship, lists.graduate, lists.transfer]
+    );
+    const fixedNames = useMemo(() => groups.flatMap((g) => g.names), [groups]);
+    // 저장 값에 고정 목록에 없는 이름이 있으면(예전 데이터·다른 기기에서 역할이 바뀐 경우) 잃지 않도록 추가 명단으로 옮긴다
+    const [selected, setSelected] = useState(() => new Set(lecture.attendees || []));
+    const [custom, setCustom] = useState(() => [
+        ...new Set([
+            ...parseCustomNames(lecture.customAttendees),
+            ...(lecture.attendees || []).filter((n) => !fixedNames.includes(n)),
+        ]),
+    ]);
+    const [addInput, setAddInput] = useState('');
+
+    const toggle = (name) =>
+        setSelected((prev) => {
+            const next = new Set(prev);
+            if (next.has(name)) next.delete(name);
+            else next.add(name);
+            return next;
+        });
+
+    const addCustom = () => {
+        const names = [...new Set(parseCustomNames(addInput))];
+        if (names.length === 0) return;
+        setSelected((prev) => {
+            const next = new Set(prev);
+            names.forEach((n) => {
+                if (fixedNames.includes(n)) next.add(n);
+            });
+            return next;
+        });
+        setCustom((prev) => [...new Set([...prev, ...names.filter((n) => !fixedNames.includes(n))])]);
+        setAddInput('');
+    };
+
+    const removeCustom = (name) => setCustom((prev) => prev.filter((n) => n !== name));
+
+    const handleSave = () => {
+        // 저장 형식은 기존과 같게: 강사 → 장수장학생 → 이수자 → 전수자 순서 + 추가 참석자(쉼표 구분)
+        const attendees = fixedNames.filter((n) => selected.has(n));
+        onSave({ attendees, customAttendees: custom.join(', ') });
+    };
+
+    const title = `${String(lecture.date || '').slice(5, 10)} ${lecture.location || ''}`.trim();
+
+    return (
+        <div
+            data-attendee-editor={lecture.id}
+            className="space-y-2.5 p-3 text-left"
+            style={{ fontFamily: "'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', sans-serif" }}
+        >
+            <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#1E3552] text-white shrink-0">
+                        <UserPlus size={13} />
+                    </span>
+                    <div className="min-w-0">
+                        <p className="text-[12px] font-bold text-[#1C2B3A] leading-tight">참석 명단 편집</p>
+                        <p className="text-[10.5px] font-medium text-[#68798A] truncate">{title}</p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    data-attendee-editor-close
+                    aria-label="참석 명단 편집 닫기"
+                    onClick={onClose}
+                    className="p-1 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0"
+                >
+                    <X size={16} />
+                </button>
+            </div>
+
+            <div className="space-y-1.5">
+                {groups.map((group) => (
+                    <div key={group.key} data-editor-group={group.key} className="flex items-start gap-1.5">
+                        <span className="w-[52px] shrink-0 pt-1 text-[10px] font-semibold text-[#68798A]">
+                            {group.label}
+                        </span>
+                        <div className="flex flex-wrap gap-1 min-w-0">
+                            {group.names.map((name) => {
+                                const on = selected.has(name);
+                                return (
+                                    <button
+                                        key={name}
+                                        type="button"
+                                        data-editor-attendee={name}
+                                        aria-pressed={on}
+                                        onClick={() => toggle(name)}
+                                        className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                                            on
+                                                ? 'bg-[#1E3552] border-[#1E3552] text-white shadow-sm'
+                                                : 'bg-white border-[#1E3552]/15 text-[#5C6F82] hover:border-[#1E3552]/35 hover:text-[#1E3552]'
+                                        }`}
+                                    >
+                                        {on && <Check size={10} strokeWidth={2.6} />}
+                                        {name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                ))}
+                {custom.length > 0 && (
+                    <div className="flex items-start gap-1.5" data-editor-group="custom">
+                        <span className="w-[52px] shrink-0 pt-1 text-[10px] font-semibold text-[#68798A]">
+                            추가
+                        </span>
+                        <div className="flex flex-wrap gap-1 min-w-0">
+                            {custom.map((name) => (
+                                <span
+                                    key={name}
+                                    data-editor-custom-attendee={name}
+                                    className="inline-flex items-center gap-0.5 rounded-lg border border-[#2E6768]/30 bg-[#2E6768]/[0.08] px-2 py-1 text-[11px] font-semibold text-[#2E6768]"
+                                >
+                                    {name}
+                                    <button
+                                        type="button"
+                                        data-editor-remove-attendee={name}
+                                        aria-label={`${name} 제거`}
+                                        onClick={() => removeCustom(name)}
+                                        className="ml-0.5 rounded p-0.5 hover:bg-white/70"
+                                    >
+                                        <X size={11} />
+                                    </button>
+                                </span>
+                            ))}
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            <div className="flex gap-1.5">
+                <input
+                    type="text"
+                    data-editor-attendee-input
+                    placeholder="이름 추가 (쉼표로 구분)"
+                    value={addInput}
+                    onChange={(e) => setAddInput(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key !== 'Enter') return;
+                        e.preventDefault();
+                        if (!e.nativeEvent.isComposing) addCustom();
+                    }}
+                    className="flex-1 min-w-0 rounded-lg border border-[#1E3552]/15 bg-white px-2.5 py-1.5 text-[11.5px] text-[#1C2B3A] focus:outline-none focus:ring-2 focus:ring-[#1E3552]/20"
+                />
+                <button
+                    type="button"
+                    data-editor-attendee-add
+                    onClick={addCustom}
+                    className="shrink-0 rounded-lg bg-[#1E3552] hover:bg-[#16283E] px-3 py-1.5 text-[11px] font-bold text-white transition-colors active:scale-95"
+                >
+                    + 추가
+                </button>
+            </div>
+
+            {error && (
+                <p role="alert" className="text-[11px] font-semibold text-rose-600">
+                    {error}
+                </p>
+            )}
+
+            <div className="flex items-center justify-end gap-1.5">
+                <button
+                    type="button"
+                    data-attendee-editor-cancel
+                    onClick={onClose}
+                    disabled={saving}
+                    className="rounded-lg px-3 py-1.5 text-[11.5px] font-semibold text-[#68798A] hover:bg-white transition-colors disabled:opacity-50"
+                >
+                    취소
+                </button>
+                <button
+                    type="button"
+                    data-attendee-editor-save
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#A8362B] hover:bg-[#8E2C22] px-3.5 py-1.5 text-[11.5px] font-bold text-white transition-colors active:scale-95 disabled:opacity-60"
+                >
+                    {saving ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                    {saving ? '저장 중…' : '저장'}
+                </button>
+            </div>
+        </div>
+    );
+};
+
 // ───────────────────── 1부 실적 보고서 페이지 ─────────────────────
 
-const ReportHeaderTable = ({ rows, showMonthColumn }) => (
-    <table className="a4-table" style={{ tableLayout: 'fixed' }}>
-        <colgroup>
-            {REPORT_COL_W.map((w, i) => (
-                <col key={i} style={{ width: w }} />
-            ))}
-        </colgroup>
-        <thead>
-            <tr>
-                {['월', '날짜', '시간', '장소 / 행사명', '참석자', '구분'].map((h) => (
-                    <th key={h} style={{ fontSize: REPORT_FONT, lineHeight: 1.45, padding: '4px 4px' }}>
-                        {h}
-                    </th>
+const ReportHeaderTable = ({ rows, showMonthColumn, editor = null, editingLectureId = null }) => {
+    // 인라인 참석 명단 편집 — 지금 고치는 일정이 이 쪽에 있으면 표 아래(같은 표 안)에 편집 칸을 붙인다.
+    // (월 칸 rowSpan 받침이 있는 첫 줄이 아니라 마지막 줄 뒤라 병합 칸이 그대로 유지된다)
+    const editingRow =
+        editor && editingLectureId ? rows.find((row) => row.id === editingLectureId) || null : null;
+    return (
+        <table className="a4-table" style={{ tableLayout: 'fixed' }}>
+            <colgroup>
+                {REPORT_COL_W.map((w, i) => (
+                    <col key={i} style={{ width: w }} />
                 ))}
-            </tr>
-        </thead>
-        <tbody>
-            {rows.map((row, idx) => (
-                <tr key={`${row.id}-${idx}`}>
-                    {showMonthColumn && row.monthLabel !== undefined && (
-                        <td
-                            rowSpan={row.monthSpan}
-                            style={{ textAlign: 'center', fontWeight: 700, fontSize: REPORT_FONT, padding: '4px' }}
-                        >
-                            {row.monthLabel}
-                        </td>
-                    )}
-                    <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.dateStr}</td>
-                    <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.timeStr}</td>
-                    <td style={{ fontSize: REPORT_FONT }}>{row.locationStr}</td>
-                    <td style={{ fontSize: REPORT_FONT }}>{row.attendeesString}</td>
-                    <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.categoryStr}</td>
+            </colgroup>
+            <thead>
+                <tr>
+                    {['월', '날짜', '시간', '장소 / 행사명', '참석자', '구분'].map((h) => (
+                        <th key={h} style={{ fontSize: REPORT_FONT, lineHeight: 1.45, padding: '4px 4px' }}>
+                            {h}
+                        </th>
+                    ))}
                 </tr>
-            ))}
-        </tbody>
-    </table>
-);
+            </thead>
+            <tbody>
+                {rows.map((row, idx) => {
+                    const isEditing = !!editingLectureId && row.id === editingLectureId;
+                    return (
+                        <tr key={`${row.id}-${idx}`} data-report-row={row.id} data-row-editing={isEditing ? 'true' : undefined}>
+                            {showMonthColumn && row.monthLabel !== undefined && (
+                                <td
+                                    rowSpan={row.monthSpan}
+                                    style={{ textAlign: 'center', fontWeight: 700, fontSize: REPORT_FONT, padding: '4px' }}
+                                >
+                                    {row.monthLabel}
+                                </td>
+                            )}
+                            <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.dateStr}</td>
+                            <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.timeStr}</td>
+                            <td style={{ fontSize: REPORT_FONT }}>{row.locationStr}</td>
+                            <td
+                                data-report-attendees={row.id}
+                                style={{
+                                    fontSize: REPORT_FONT,
+                                    background: isEditing && editor ? 'rgba(30,53,82,0.07)' : undefined,
+                                }}
+                            >
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+                                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                                        {row.attendeesString || (editor ? '참석자 없음' : '')}
+                                    </span>
+                                    {editor && row.lecture && (
+                                        <button
+                                            type="button"
+                                            data-row-edit-attendees={row.id}
+                                            title="이 일정의 참석 명단 고치기"
+                                            aria-label={`${row.dateStr} 참석 명단 편집`}
+                                            aria-expanded={isEditing}
+                                            onClick={() =>
+                                                editor.onStart(isEditing ? null : row.lecture)
+                                            }
+                                            className="no-print shrink-0 inline-flex items-center justify-center rounded-md border border-[#1E3552]/20 bg-white text-[#1E3552] hover:bg-[#EEF2F7] transition-colors"
+                                            style={{ width: 19, height: 19, padding: 0 }}
+                                        >
+                                            <Pencil size={11} />
+                                        </button>
+                                    )}
+                                </div>
+                            </td>
+                            <td style={{ textAlign: 'center', fontSize: REPORT_FONT }}>{row.categoryStr}</td>
+                        </tr>
+                    );
+                })}
+                {editingRow && (
+                    <tr data-attendee-editor-row>
+                        <td
+                            colSpan={7}
+                            style={{ padding: 0, border: '1px solid #2c3436', background: '#F8F4EE' }}
+                        >
+                            <AttendeeEditor
+                                lecture={editingRow.lecture}
+                                roleLists={editor.roleLists}
+                                saving={editor.saving}
+                                error={editor.error}
+                                onClose={editor.onClose}
+                                onSave={(payload) => editor.onSave(editingRow.lecture, payload)}
+                            />
+                        </td>
+                    </tr>
+                )}
+            </tbody>
+        </table>
+    );
+};
 
-const ReportPages = ({ model }) => {
+const ReportPages = ({ model, editor = null }) => {
     const pages = useMemo(() => paginateReport(model.monthGroups), [model.monthGroups]);
     if (pages.length === 0 || pages.every((p) => p.rows.length === 0)) {
         return (
@@ -305,7 +573,12 @@ const ReportPages = ({ model }) => {
                             </div>
                         )}
 
-                        <ReportHeaderTable rows={page.rows} showMonthColumn />
+                        <ReportHeaderTable
+                            rows={page.rows}
+                            showMonthColumn
+                            editor={editor}
+                            editingLectureId={editor ? editor.editingId : null}
+                        />
 
                         {isLast && (
                             <div style={{ marginTop: 26, fontSize: 13, lineHeight: 1.8 }}>
@@ -385,7 +658,7 @@ const planCell = (extra = {}) => ({
     ...extra,
 });
 
-const PlanPage = ({ model, signatureSrc, customSize }) => {
+const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null }) => {
     const groups = useMemo(() => {
         const out = [];
         (model.plan.months || []).forEach((text, idx) => {
@@ -471,6 +744,29 @@ const PlanPage = ({ model, signatureSrc, customSize }) => {
                             {signName} (서명)
                         </span>
                     </span>
+                    {onEditSignature && (
+                        <button
+                            type="button"
+                            data-plan-sign-edit
+                            onClick={onEditSignature}
+                            title="서명 바꾸기"
+                            aria-label="서명 수정"
+                            className="inline-flex items-center gap-0.5 rounded-full border border-[#1E3552]/20 bg-white/95 text-[#1E3552] shadow-sm hover:bg-white transition-colors"
+                            style={{
+                                position: 'absolute',
+                                top: -11,
+                                right: 0,
+                                zIndex: 3,
+                                padding: '1px 6px',
+                                fontSize: 10,
+                                fontWeight: 700,
+                                lineHeight: 1.5,
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            <Pencil size={9} strokeWidth={2.2} /> 서명 수정
+                        </button>
+                    )}
                 </div>
 
                 {/* 왼쪽 세로 머리글 (2~13행 = 12개월) */}
@@ -559,13 +855,38 @@ const PlanPage = ({ model, signatureSrc, customSize }) => {
 
 // ───────────────────── 사진 통합 페이지 ─────────────────────
 
-const buildPhotoEntries = (lectures, getPhotosForLecture, heritagePhotos, roleLists) => {
+const buildPhotoEntries = (
+    lectures,
+    getPhotosForLecture,
+    heritagePhotos,
+    roleLists,
+    { includeEmpty = false } = {}
+) => {
     const entries = [];
     const sorted = [...(lectures || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
     sorted.forEach((lecture) => {
-        getPhotosForLecture(lecture.id).forEach((photo) => {
+        const photos = getPhotosForLecture(lecture.id);
+        if (photos.length === 0) {
+            // 문서 작성(화면)에서만 — 사진이 없는 일정 자리에 「빈 사진 칸」을 띄워 바로 올릴 수 있게 한다.
+            // (인쇄·PDF·한글 출력에는 나오지 않는다 — printPortal 은 includeEmpty 없이 그린다)
+            if (includeEmpty) {
+                entries.push({
+                    key: `e-${lecture.id}`,
+                    kind: 'empty',
+                    lecture,
+                    date: lecture.date,
+                    url: '',
+                    caption: '',
+                });
+            }
+            return;
+        }
+        photos.forEach((photo) => {
             entries.push({
                 key: `l-${photo.id}`,
+                kind: 'lecture',
+                lecture,
+                photo,
                 date: lecture.date,
                 url: photo.photo_url,
                 caption: lecturePhotoCaption(lecture, photo, roleLists),
@@ -578,6 +899,8 @@ const buildPhotoEntries = (lectures, getPhotosForLecture, heritagePhotos, roleLi
     heritageSorted.forEach((photo) => {
         entries.push({
             key: `h-${photo.id}`,
+            kind: 'heritage',
+            heritage: photo,
             date: photo.date,
             url: photo.previewUrl,
             caption: String(photo.caption || '').trim() || '사진',
@@ -593,7 +916,123 @@ const buildPhotoEntries = (lectures, getPhotosForLecture, heritagePhotos, roleLi
     return entries;
 };
 
-const PhotosPages = ({ entries }) => {
+// 사진 칸 위 「교체」 버튼 — 사진을 고르면 기존 사진 자리를 바로 새 사진으로 바꾼다
+// (강의 사진 → replaceLecturePhoto 새 경로 교체 업로드 / 전승사진 → previewUrl 교체)
+const PhotoReplaceButton = ({ dataKey, onPick }) => {
+    const inputRef = useRef(null);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const handleFile = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        setBusy(true);
+        setError('');
+        try {
+            await onPick(file);
+        } catch (err) {
+            setError((err && err.message) || '사진을 바꾸지 못했어요.');
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <div
+            data-photo-replace-wrap={dataKey}
+            className="no-print absolute right-2 top-2 z-10 flex flex-col items-end gap-1"
+        >
+            <button
+                type="button"
+                data-photo-replace={dataKey}
+                disabled={busy}
+                onClick={() => inputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#1E3552]/15 bg-white/95 px-2.5 py-1.5 text-[11px] font-bold text-[#1E3552] shadow-sm hover:bg-white disabled:opacity-60 transition-colors active:scale-95"
+            >
+                {busy ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                {busy ? '바꾸는 중…' : '사진 교체'}
+            </button>
+            {error && (
+                <span className="rounded-md border border-rose-100 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500">
+                    {error}
+                </span>
+            )}
+            <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={handleFile} />
+        </div>
+    );
+};
+
+// 빈 사진 칸 — 사진 없는 일정 자리에서 대상(단체·참석자)을 고르고 바로 촬영·업로드한다
+const EmptyPhotoSlot = ({ entry, editor }) => {
+    const lecture = entry.lecture;
+    const attendees = attendeeListOf(lecture).filter((name) => !isInstructor(name));
+    const [target, setTarget] = useState('__group__');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const inputRef = useRef(null);
+    if (!editor) return null;
+    const handleFile = async (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        setBusy(true);
+        setError('');
+        try {
+            await editor.addLecturePhoto(lecture, file, target === '__group__' ? null : target);
+        } catch (err) {
+            setError((err && err.message) || '사진을 올리지 못했어요.');
+        } finally {
+            setBusy(false);
+        }
+    };
+    return (
+        <div
+            data-empty-photo-slot={lecture.id}
+            className="flex flex-col items-center gap-2 px-4 text-center"
+            style={{ fontFamily: "'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', sans-serif" }}
+        >
+            <ImagePlus size={26} strokeWidth={1.7} style={{ color: '#5C81A8' }} />
+            <p style={{ fontSize: 13, fontWeight: 700, color: '#1E3552' }}>빈 사진 칸 — 바로 올리기</p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <select
+                    data-empty-photo-target={lecture.id}
+                    aria-label="사진 대상"
+                    value={target}
+                    onChange={(e) => setTarget(e.target.value)}
+                    className="rounded-lg border border-[#1E3552]/20 bg-white px-2 py-1.5 text-[11px] font-semibold text-[#1E3552]"
+                >
+                    <option value="__group__">단체 사진</option>
+                    {attendees.map((name) => (
+                        <option key={name} value={name}>
+                            {name}
+                        </option>
+                    ))}
+                </select>
+                <button
+                    type="button"
+                    data-empty-photo-upload={lecture.id}
+                    disabled={busy}
+                    onClick={() => inputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#1E3552] hover:bg-[#16283E] px-3 py-1.5 text-[11px] font-bold text-white transition-colors active:scale-95 disabled:opacity-60"
+                >
+                    {busy ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />}
+                    {busy ? '올리는 중…' : '사진 촬영·올리기'}
+                </button>
+                <input
+                    ref={inputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    data-empty-photo-input={lecture.id}
+                    onChange={handleFile}
+                />
+            </div>
+            {error && <p className="text-[11px] font-semibold text-rose-500">{error}</p>}
+        </div>
+    );
+};
+
+const PhotosPages = ({ entries, editable = false, editor = null }) => {
     const pages = useMemo(() => {
         const out = [];
         for (let i = 0; i < entries.length; i += 2) {
@@ -631,7 +1070,12 @@ const PhotosPages = ({ entries }) => {
                         </h1>
                     )}
                     {page.map((entry, ei) => (
-                        <div key={entry.key} style={{ marginBottom: 16 }}>
+                        <div
+                            key={entry.key}
+                            style={{ marginBottom: 16 }}
+                            data-photo-entry={entry.key}
+                            data-photo-kind={entry.kind || 'lecture'}
+                        >
                             {entry.showDate && (
                                 <div
                                     style={{
@@ -645,24 +1089,91 @@ const PhotosPages = ({ entries }) => {
                                     {formatDotDate(entry.date)}
                                 </div>
                             )}
-                            <div
-                                style={{
-                                    height: 363,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    background: '#f6f6f4',
-                                    overflow: 'hidden',
-                                }}
-                            >
-                                <img
-                                    src={entry.url}
-                                    alt={entry.caption}
-                                    loading={pi === 0 ? 'eager' : 'lazy'}
-                                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
-                                />
-                            </div>
-                            <div style={{ textAlign: 'center', fontSize: 13.3, marginTop: 8 }}>{entry.caption}</div>
+                            {entry.kind === 'empty' ? (
+                                <div
+                                    style={{
+                                        height: 363,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        background: '#faf8f5',
+                                        border: '2px dashed rgba(30,53,82,0.25)',
+                                        borderRadius: 6,
+                                    }}
+                                >
+                                    <EmptyPhotoSlot entry={entry} editor={editor} />
+                                </div>
+                            ) : (
+                                <div
+                                    style={{
+                                        position: 'relative',
+                                        height: 363,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        background: '#f6f6f4',
+                                        overflow: 'hidden',
+                                    }}
+                                >
+                                    <img
+                                        src={entry.url}
+                                        alt={entry.caption}
+                                        loading={pi === 0 ? 'eager' : 'lazy'}
+                                        style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }}
+                                    />
+                                    {editable && editor && entry.kind === 'lecture' && entry.photo && (
+                                        <PhotoReplaceButton
+                                            dataKey={entry.key}
+                                            onPick={(file) => editor.replaceLecturePhoto(entry.photo, file)}
+                                        />
+                                    )}
+                                    {editable && editor && entry.kind === 'heritage' && entry.heritage && (
+                                        <PhotoReplaceButton
+                                            dataKey={entry.key}
+                                            onPick={(file) => editor.replaceHeritagePhoto(entry.heritage, file)}
+                                        />
+                                    )}
+                                </div>
+                            )}
+                            {entry.kind === 'empty' ? (
+                                <div style={{ textAlign: 'center', fontSize: 11.5, marginTop: 8, color: '#5C6F82' }}>
+                                    사진 없는 일정 ·{' '}
+                                    {[entry.lecture.location, String(entry.lecture.content || '').split('\n')[0].trim()]
+                                        .filter(Boolean)
+                                        .join(' · ')}{' '}
+                                    — 올리기 전에는 인쇄·한글에 나오지 않아요
+                                </div>
+                            ) : editable && editor && entry.kind === 'heritage' ? (
+                                <div
+                                    data-heritage-caption-edit={entry.heritage.id}
+                                    style={{ display: 'flex', justifyContent: 'center', marginTop: 8 }}
+                                >
+                                    <input
+                                        key={`${entry.key}-${entry.caption}`}
+                                        type="text"
+                                        aria-label="사진 캡션"
+                                        defaultValue={entry.caption}
+                                        onBlur={(e) => {
+                                            const next = e.target.value.trim() || '사진';
+                                            if (next !== entry.caption) editor.updateHeritageCaption(entry.heritage.id, next);
+                                        }}
+                                        style={{
+                                            width: '100%',
+                                            maxWidth: 420,
+                                            textAlign: 'center',
+                                            fontSize: 13.3,
+                                            color: '#1C2B3A',
+                                            background: '#ffffff',
+                                            border: '1px solid rgba(30,53,82,0.18)',
+                                            borderRadius: 8,
+                                            padding: '3px 8px',
+                                            fontFamily: 'inherit',
+                                        }}
+                                    />
+                                </div>
+                            ) : (
+                                <div style={{ textAlign: 'center', fontSize: 13.3, marginTop: 8 }}>{entry.caption}</div>
+                            )}
                         </div>
                     ))}
                     <div
@@ -845,10 +1356,20 @@ const ReportPreviewModal = ({
     customSignature = '',
     onOpenSettings,
     onEditLecture,
+    onChangeSignature,
+    onUpdateHeritagePhoto,
+    onReplaceHeritagePhoto,
     suspended = false,
     onClose,
 }) => {
-    const { lectures, getPhotosForLecture } = useLecture();
+    const {
+        lectures,
+        getPhotosForLecture,
+        addLecturePhotos,
+        replaceLecturePhoto,
+        updateLecture,
+        photosAvailable = true,
+    } = useLecture();
     const [tab, setTab] = useState('report');
     const [moreOpen, setMoreOpen] = useState(false);
     const [exporting, setExporting] = useState(null);
@@ -856,6 +1377,11 @@ const ReportPreviewModal = ({
     const [rosterPrompt, setRosterPrompt] = useState(false);
     const [copied, setCopied] = useState(false);
     const [customSize, setCustomSize] = useState(null);
+    // 인라인 편집 상태 — 참석 명단(실적·계획 탭), 서명 수정(계획서), 사진(사진 통합 탭)
+    const [attendeeEditId, setAttendeeEditId] = useState(null);
+    const [attendeeSaving, setAttendeeSaving] = useState(false);
+    const [attendeeError, setAttendeeError] = useState('');
+    const [signatureOpen, setSignatureOpen] = useState(false);
     const copyTimerRef = useRef(null);
     const pagesWrapRef = useRef(null);
     const bodyScrollRef = useRef(null);
@@ -902,7 +1428,12 @@ const ReportPreviewModal = ({
     const normalizedRoster = useMemo(() => normalizeRoster(roster), [roster]);
 
     const photoEntries = useMemo(
-        () => buildPhotoEntries(lectures, getPhotosForLecture, heritagePhotos, roleLists),
+        () => buildPhotoEntries(lectures, getPhotosForLecture, heritagePhotos, roleLists, { includeEmpty: true }),
+        [lectures, getPhotosForLecture, heritagePhotos, roleLists]
+    );
+    // 인쇄·PDF 포털은 빈 사진 칸 없이 «문서 내용만» 그대로 그린다
+    const printPhotoEntries = useMemo(
+        () => buildPhotoEntries(lectures, getPhotosForLecture, heritagePhotos, roleLists, { includeEmpty: false }),
         [lectures, getPhotosForLecture, heritagePhotos, roleLists]
     );
 
@@ -917,15 +1448,20 @@ const ReportPreviewModal = ({
     const submissionLabel = formatKoreanDate(resolveSubmissionDate(reportSettings));
     const signatureLabel = customSignature ? '내 서명' : '기본 서명';
 
-    // ESC 닫기 — 위에 설정 모달이 덮여 있으면(suspended) 미리보기는 닫지 않는다
+    // ESC 닫기 — 서명 수정 칸이 위에 있으면 그것만, 설정 모달이 덮여 있으면(suspended) 문서 작성은 닫지 않는다
     useEffect(() => {
         if (suspended) return undefined;
         const onKey = (e) => {
-            if (e.key === 'Escape') onClose();
+            if (e.key !== 'Escape') return;
+            if (signatureOpen) {
+                setSignatureOpen(false);
+                return;
+            }
+            onClose();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose, suspended]);
+    }, [onClose, suspended, signatureOpen]);
 
     // 금고가 열리면(잠금 해제) 앞서 뜸었던 잠금 안내를 거둔다
     useEffect(() => {
@@ -964,6 +1500,84 @@ const ReportPreviewModal = ({
     const handleBlankRoster = () => {
         setRosterPrompt(false);
         runExport('roster', () => downloadRosterHwpxFile(emptyRoster(), { silentEmpty: true }));
+    };
+
+    // ── 인라인 편집 핸들러 ──────────────────────────────────────────────
+    // ① 참석 명단 — 토글·추가·제거한 값을 「저장」하면 강의 데이터(attendees·customAttendees)를
+    //    updateLecture 로 고쳐 화면 표·한글·PDF 출력이 모두 같은 데이터를 쓰게 한다.
+    const handleStartAttendeeEdit = (lecture) => {
+        setAttendeeError('');
+        setAttendeeEditId(lecture ? lecture.id : null);
+    };
+
+    const handleSaveAttendees = async (lecture, payload) => {
+        if (attendeeSaving) return false;
+        setAttendeeSaving(true);
+        setAttendeeError('');
+        try {
+            const ok = await updateLecture(lecture.id, {
+                attendees: payload.attendees,
+                customAttendees: payload.customAttendees || '',
+            });
+            if (!ok) {
+                setAttendeeError('참석 명단을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
+                return false;
+            }
+            setAttendeeEditId(null);
+            return true;
+        } finally {
+            setAttendeeSaving(false);
+        }
+    };
+
+    // ② 사진 — 빈 사진 칸 바로 올리기 / 기존 사진 교체 (강의 사진 · 전승사진)
+    const handleEmptySlotUpload = async (lecture, file, attendeeName) => {
+        if (!photosAvailable) throw new Error('사진 저장소가 아직 준비되지 않았어요. 설정에서 확인해 주세요.');
+        const blob = await compressImage(file);
+        const { failed } = await addLecturePhotos(lecture.id, [
+            { blob, attendeeName: attendeeName || null },
+        ]);
+        if (failed.length > 0) {
+            throw new Error((failed[0] && failed[0].error && failed[0].error.message) || '사진을 올리지 못했어요.');
+        }
+    };
+
+    const handleReplaceLecturePhotoInline = async (photo, file) => {
+        if (!photosAvailable) throw new Error('사진 저장소가 아직 준비되지 않았어요. 설정에서 확인해 주세요.');
+        const blob = await compressImage(file);
+        const row = await replaceLecturePhoto(photo, blob);
+        if (!row) throw new Error('사진을 바꾸지 못했어요. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.');
+    };
+
+    const handleReplaceHeritagePhotoInline = async (heritage, file) => {
+        if (!onReplaceHeritagePhoto) throw new Error('전승사진을 바꿀 수 없어요.');
+        const blob = await compressImage(file, { maxSize: HERITAGE_PHOTO_MAX_SIZE });
+        onReplaceHeritagePhoto(heritage.id, blob);
+    };
+
+    const handleUpdateHeritageCaption = (id, caption) => {
+        if (!onUpdateHeritagePhoto) return;
+        onUpdateHeritagePhoto(id, { caption, captionSuggested: false });
+    };
+
+    const reportEditor = {
+        editingId: attendeeEditId,
+        saving: attendeeSaving,
+        error: attendeeError,
+        roleLists,
+        onStart: handleStartAttendeeEdit,
+        onClose: () => {
+            setAttendeeError('');
+            setAttendeeEditId(null);
+        },
+        onSave: handleSaveAttendees,
+    };
+
+    const photoEditor = {
+        addLecturePhoto: handleEmptySlotUpload,
+        replaceLecturePhoto: handleReplaceLecturePhotoInline,
+        replaceHeritagePhoto: handleReplaceHeritagePhotoInline,
+        updateHeritageCaption: handleUpdateHeritageCaption,
     };
 
     const handleWord = () => {
@@ -1019,13 +1633,18 @@ const ReportPreviewModal = ({
         if (tab === 'report') {
             return (
                 <>
-                    <ReportPages model={model} />
-                    <PlanPage model={model} signatureSrc={signatureSrc} customSize={customSize} />
+                    <ReportPages model={model} editor={reportEditor} />
+                    <PlanPage
+                        model={model}
+                        signatureSrc={signatureSrc}
+                        customSize={customSize}
+                        onEditSignature={onChangeSignature ? () => setSignatureOpen(true) : null}
+                    />
                 </>
             );
         }
         if (tab === 'photos') {
-            return <PhotosPages entries={photoEntries} />;
+            return <PhotosPages entries={photoEntries} editable editor={photoEditor} />;
         }
         if (rosterLocked) {
             return (
@@ -1035,7 +1654,7 @@ const ReportPreviewModal = ({
                     </div>
                     <h3 className="text-[15px] font-bold text-[#1C2B3A]">명단 금고가 잠겨 있어요</h3>
                     <p className="mt-2 text-[12.5px] leading-relaxed text-[#5C6F82]">
-                        명단·변경 문서는 이 기기의 암호화 금고를 열면 미리보기와 출력이 가능합니다.
+                        명단·변경 문서는 이 기기의 암호화 금고를 열면 문서 작성과 출력이 가능합니다.
                         <br />
                         설정에서 금고를 먼저 열어 주세요.
                     </p>
@@ -1068,20 +1687,24 @@ const ReportPreviewModal = ({
                               <PlanPage model={model} signatureSrc={signatureSrc} customSize={customSize} />
                           </>
                       )}
-                      {tab === 'photos' && <PhotosPages entries={photoEntries} />}
+                      {tab === 'photos' && <PhotosPages entries={printPhotoEntries} />}
                       {tab === 'roster' && !rosterLocked && <RosterPages roster={normalizedRoster} />}
                   </div>,
                   document.body
               )
             : null;
 
+    const realPhotoCount = photoEntries.filter((entry) => entry.kind !== 'empty').length;
+    const emptySlotCount = photoEntries.length - realPhotoCount;
     const tabNote =
         tab === 'photos'
             ? photoEntries.length > 0
-                ? `총 ${photoEntries.length}장 · ${Math.ceil(photoEntries.length / 2)}쪽`
+                ? `사진 ${realPhotoCount}장${
+                      emptySlotCount > 0 ? ` · 빈 사진 칸 ${emptySlotCount}개(바로 업로드)` : ''
+                  } · ${Math.ceil(photoEntries.length / 2)}쪽`
                 : ''
             : tab === 'report'
-              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년`
+              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 계획서의 [서명 수정]으로 서명 변경`
               : '';
 
     return (
@@ -1094,7 +1717,7 @@ const ReportPreviewModal = ({
                 <div
                     role="dialog"
                     aria-modal="true"
-                    aria-label="미리보기"
+                    aria-label="문서 작성"
                     data-preview-modal
                     onClick={(e) => e.stopPropagation()}
                     className="relative w-full sm:max-w-6xl h-[100dvh] sm:h-[94dvh] flex flex-col overflow-hidden bg-[#F8F4EE] sm:rounded-[28px] border border-white/70 shadow-2xl animate-fade-in"
@@ -1107,18 +1730,22 @@ const ReportPreviewModal = ({
                             </div>
                             <div className="min-w-0">
                                 <h2 className="text-[17px] font-bold text-[#1C2B3A] leading-tight tracking-tight">
-                                    미리보기
+                                    문서 작성
                                 </h2>
-                                <p className="text-[11.5px] font-medium text-[#68798A] truncate">
+                                <p
+                                    className="text-[11.5px] font-medium text-[#68798A] truncate"
+                                    title="문서 안에서 사진·참석 명단·서명을 바로 고칠 수 있어요"
+                                >
                                     {organizationName ? `${organizationName} · ` : ''}
                                     {model.year}년 전수교육 보고서
+                                    <span className="hidden sm:inline text-[#2E6768]"> · 문서에서 바로 고치기</span>
                                 </p>
                             </div>
                         </div>
                         <button
                             type="button"
                             onClick={onClose}
-                            aria-label="미리보기 닫기"
+                            aria-label="문서 작성 닫기"
                             data-preview-close
                             className="p-2 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0"
                         >
@@ -1193,7 +1820,7 @@ const ReportPreviewModal = ({
                     <div className="flex flex-col lg:flex-row lg:items-center gap-2 lg:gap-2.5 lg:justify-between px-3 sm:px-6 py-2.5 sm:py-3 border-b border-white/70 shrink-0">
                         <div
                             role="tablist"
-                            aria-label="미리보기 문서"
+                            aria-label="문서 작성 탭"
                             className="flex w-full lg:w-auto items-center gap-1 p-1 rounded-2xl bg-[#1E3552]/[0.06] border border-white/70"
                         >
                             {TABS.map((t) => (
@@ -1387,6 +2014,59 @@ const ReportPreviewModal = ({
                             </p>
                         )}
                     </div>
+
+                    {/* 서명 수정 — 문서 작성 화면 안에서 기존 서명 편집(서명 사진 업로드·되돌리기)을 그대로 연다 */}
+                    {signatureOpen && (
+                        <div
+                            data-signature-editor-backdrop
+                            className="absolute inset-0 z-[40] flex items-end sm:items-center justify-center bg-[#101B2A]/40 backdrop-blur-sm p-0 sm:p-5"
+                            onClick={() => setSignatureOpen(false)}
+                        >
+                            <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label="서명 수정"
+                                data-signature-editor
+                                onClick={(e) => e.stopPropagation()}
+                                className="w-full sm:max-w-md max-h-[92%] overflow-y-auto custom-scrollbar rounded-t-3xl sm:rounded-3xl border border-white/85 bg-white/95 backdrop-blur-xl p-4 sm:p-5 shadow-2xl animate-fade-in"
+                            >
+                                <div className="flex items-center justify-between gap-2 mb-3">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
+                                            <Pencil size={15} />
+                                        </span>
+                                        <div className="min-w-0">
+                                            <h3 className="text-[15px] font-bold text-[#1C2B3A] leading-tight">서명 수정</h3>
+                                            <p className="text-[11px] font-medium text-[#68798A] truncate">
+                                                계획서 「한 자 이 (서명)」 뒤에 들어가는 서명을 바꿉니다
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        data-signature-editor-close
+                                        aria-label="서명 수정 닫기"
+                                        onClick={() => setSignatureOpen(false)}
+                                        className="p-1.5 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+                                <SignatureSettingsSection
+                                    customSignature={customSignature}
+                                    onChangeSignature={(url) => onChangeSignature && onChangeSignature(url)}
+                                />
+                                <button
+                                    type="button"
+                                    data-signature-editor-done
+                                    onClick={() => setSignatureOpen(false)}
+                                    className="mt-4 w-full rounded-xl bg-[#1E3552] hover:bg-[#16283E] text-white text-[13px] font-bold py-2.5 transition-colors active:scale-[0.99]"
+                                >
+                                    문서에 적용하고 닫기
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </div>
             </div>
             {printPortal}

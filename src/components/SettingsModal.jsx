@@ -437,6 +437,11 @@ const SettingsModal = ({
     // 사진 크랍 모달 — 지금 열려 있는 사진 id
     const [cropPhotoId, setCropPhotoId] = useState(null);
     const cropPhoto = cropPhotoId ? photos.find((photo) => photo.id === cropPhotoId) || null : null;
+    // 최신 전승사진 목록 — objectURL 을 정리(revoke)하기 전에 «아직 쓰고 있는 주소인지»를 다시 확인한다
+    const photosRef = useRef(photos);
+    useEffect(() => {
+        photosRef.current = photos;
+    }, [photos]);
 
     // 기준 얼굴 프로필 (브라우저 localStorage) · 접힌 섹션이 기본
     const [faceOpen, setFaceOpen] = useState(false);
@@ -587,7 +592,13 @@ const SettingsModal = ({
     };
 
     // 크랍 결과 반영 — 처음 자를 때의 원본(자르기 전) 주소를 남겨 언제든 다시 크랍할 수 있게 한다
+    //
+    // [버그 수정 · 2차 재크랍] 첫 크랍 때 옛 previewUrl 을 그대로 new originalUrl 로 남기면서
+    // 1.5초 뒤 URL.revokeObjectURL 로 지워 버려, 두 번째 크랍이 원본을 불러오지 못하던 문제를 고친다.
+    //   → 이번 크랍 뒤에도 «어떤 사진이든» previewUrl 또는 originalUrl 로 쓰고 있는 주소는 절대 지우지 않는다.
+    //   → 정리도 바로 하지 않고, 잠시 뒤 최신 photosRef 기준으로 «정말 아무도 안 쓰는» 주소만 지운다.
     const handleCropApply = (photo, result) => {
+        const keptOriginalUrl = photo.originalUrl || photo.previewUrl;
         const patch = {
             blob: result.blob,
             previewUrl: result.previewUrl,
@@ -600,12 +611,24 @@ const SettingsModal = ({
             patch.originalWidth = result.sourceWidth;
             patch.originalHeight = result.sourceHeight;
         }
-        if (photo.previewUrl && photo.previewUrl !== photo.originalUrl && photo.previewUrl !== result.previewUrl) {
-            const staleUrl = photo.previewUrl;
-            window.setTimeout(() => URL.revokeObjectURL(staleUrl), 1500);
+        const staleUrl = photo.previewUrl;
+        const canRevoke =
+            !!staleUrl &&
+            staleUrl !== result.previewUrl &&
+            staleUrl !== keptOriginalUrl &&
+            !photosRef.current.some(
+                (p) => p.id !== photo.id && (p.previewUrl === staleUrl || p.originalUrl === staleUrl)
+            );
+        if (canRevoke) {
+            window.setTimeout(() => {
+                const stillInUse = photosRef.current.some(
+                    (p) => p.previewUrl === staleUrl || p.originalUrl === staleUrl
+                );
+                if (!stillInUse) URL.revokeObjectURL(staleUrl);
+            }, 1500);
         }
         onUpdatePhoto(photo.id, patch);
-    }; 
+    };
 
     // 모달이 열려 있는 동안 전승사진 영역 밖에 사진을 잘못 놓아도
     // 브라우저가 이미지 파일로 이동하지 않게 막는다.
@@ -772,7 +795,7 @@ const SettingsModal = ({
                             </p>
                         )}
                         <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
-                            「미리보기」에서 이 주소로 메일 앱을 열거나 주소를 복사하는 데 씁니다. 메일에 파일을
+                            「문서 작성」에서 이 주소로 메일 앱을 열거나 주소를 복사하는 데 씁니다. 메일에 파일을
                             자동으로 붙여 보내는 서버는 <span className="font-semibold text-slate-500">2차 예정</span>입니다.
                         </p>
                     </section>

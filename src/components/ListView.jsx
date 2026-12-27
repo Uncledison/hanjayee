@@ -201,11 +201,11 @@ const ListView = ({
 
     return (
         <div
-            className={`animate-fade-in relative min-h-full ${focusMonth ? '' : 'pb-24'} px-0.5`}
+            className={`animate-fade-in relative ${focusMonth ? 'flex h-full min-h-0 flex-1 flex-col' : 'min-h-full pb-24'} px-0.5`}
             data-list-view
             data-list-mode={focusMonth ? 'month' : 'all'}
         >
-            <div className="flex items-center justify-between px-1 mb-3">
+            <div className="flex items-center justify-between px-1 mb-3 shrink-0">
                 <h2 className="text-[19px] lg:text-[21px] font-bold text-[#1C2B3A] tracking-tight">
                     {panelTitle}{' '}
                     <span className="text-[15px] font-semibold text-[#1E3552]">({visibleLectures.length}건)</span>
@@ -221,7 +221,7 @@ const ListView = ({
                     <p className="text-xs text-[#8393A2]">달력에서 날짜를 눌러 새 일정을 추가할 수 있어요.</p>
                 </div>
             ) : (
-                <div className={`space-y-5 ${focusMonth ? 'lg:overflow-y-auto lg:max-h-[520px] custom-scrollbar lg:pr-1' : ''}`}>
+                <div className={`space-y-5 ${focusMonth ? 'min-h-0 flex-1 overflow-y-auto custom-scrollbar pr-1' : ''}`}>
                     {monthKeys.map((month) => (
                         <div key={month}>
                             {!focusMonth && (
@@ -253,7 +253,7 @@ const ListView = ({
             )}
 
             {/* 더보기 (HWPX · Word) — 기본 화면은 단순하게, 보조 출력은 여기 안으로 */}
-            <div className="mt-4 flex flex-col items-end">
+            <div className="mt-4 flex flex-col items-end shrink-0">
                 <button
                     type="button"
                     data-more-exports
@@ -318,7 +318,7 @@ const ListView = ({
                                 onClick={onOpenPreview}
                                 className="mt-2 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#1E3552]/[0.07] hover:bg-[#1E3552]/[0.12] px-2.5 py-2 text-[12px] font-semibold text-[#1E3552] transition-colors"
                             >
-                                <Eye size={13} /> 미리보기에서 한글·PDF 다운
+                                <Eye size={13} /> 문서 작성에서 한글·PDF 다운
                             </button>
                         )}
                     </div>
