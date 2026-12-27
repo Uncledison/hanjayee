@@ -25,7 +25,9 @@ import {
     cleanAuthUrl,
     extractKakaoUserId,
     getKakaoNickname,
+    getMyAccessRequest,
     readAuthUrlError,
+    requestAccessApproval,
     signInWithKakao,
     signOutKakao,
 } from '../utils/authAccess';
@@ -34,7 +36,17 @@ const hasAuthClient = () =>
     !!(supabase && supabase.auth && typeof supabase.auth.getSession === 'function');
 
 // 마지막 확인 결과 (어느 회원번호의 결과인지 함께 둔다)
-const EMPTY_VERIFY = { kakaoId: '', loading: false, allowed: false, tableReady: true, error: null };
+//   accessRequest : 본인 가입 승인 요청 { kakaoId, status, requestedAt, decidedAt } 또는 null
+//   requestReady  : 승인 요청 표·RPC(supabase/kakao_access_requests.sql)가 서버에 있는지
+const EMPTY_VERIFY = {
+    kakaoId: '',
+    loading: false,
+    allowed: false,
+    tableReady: true,
+    error: null,
+    accessRequest: null,
+    requestReady: true,
+};
 
 export const useAuthAccess = () => {
     // session: undefined = 아직 읽기 전, null = 로그아웃, 객체 = 로그인됨
@@ -85,16 +97,36 @@ export const useAuthAccess = () => {
         if (!sessionKakaoId) return undefined;
         let cancelled = false;
 
-        checkAllowedKakaoUser(sessionKakaoId).then((res) => {
-            if (cancelled) return;
-            setVerify({
-                kakaoId: sessionKakaoId,
-                loading: false,
-                allowed: !!res.allowed,
-                tableReady: res.tableReady !== false,
-                error: res.error || null,
+        checkAllowedKakaoUser(sessionKakaoId)
+            .then(async (res) => {
+                // 허용되지 않은 계정이면 본인 승인 요청 상태도 함께 읽는다
+                // (허용된 계정은 승인 대기 목록을 설정 패널에서 따로 읽는다)
+                let accessRequest = null;
+                let requestReady = true;
+                if (!res.allowed && res.tableReady !== false && !res.error) {
+                    const mine = await getMyAccessRequest();
+                    if (mine.featureReady === false) requestReady = false;
+                    accessRequest = mine.request || null;
+                }
+                if (cancelled) return;
+                setVerify({
+                    kakaoId: sessionKakaoId,
+                    loading: false,
+                    allowed: !!res.allowed,
+                    tableReady: res.tableReady !== false,
+                    error: res.error || null,
+                    accessRequest,
+                    requestReady,
+                });
+            })
+            .catch(() => {
+                if (cancelled) return;
+                setVerify({
+                    ...EMPTY_VERIFY,
+                    kakaoId: sessionKakaoId,
+                    error: '잠금 상태를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+                });
             });
-        });
 
         return () => {
             cancelled = true;
@@ -104,6 +136,41 @@ export const useAuthAccess = () => {
     const refresh = useCallback(() => {
         setAttempt((n) => n + 1);
     }, []);
+
+    // [사용 승인 요청하기] — service definer RPC 가 카카오 회원번호를 서버에서 직접 읽는다.
+    // 성공하면 이 화면을 곧바로 「승인 대기 중」으로 바꿀 수 있게 verify.accessRequest 를 채운다.
+    const requestAccess = useCallback(
+        async ({ nickname = '', note = '' } = {}) => {
+            const res = await requestAccessApproval({ nickname, note });
+            if (res && res.ok) {
+                if (res.status === 'already_allowed') {
+                    // 이미 허용된 계정 — 허용 여부를 다시 확인하러 간다
+                    setAttempt((n) => n + 1);
+                } else {
+                    setVerify((prev) =>
+                        prev.kakaoId === sessionKakaoId
+                            ? {
+                                  ...prev,
+                                  requestReady: true,
+                                  accessRequest: {
+                                      kakaoId: res.kakaoId || prev.kakaoId,
+                                      nickname: String(nickname || '').trim(),
+                                      note: String(note || '').trim(),
+                                      status: 'pending',
+                                      requestedAt: new Date().toISOString(),
+                                      decidedAt: null,
+                                  },
+                              }
+                            : prev
+                    );
+                }
+            } else if (res && res.featureReady === false) {
+                setVerify((prev) => ({ ...prev, requestReady: false }));
+            }
+            return res;
+        },
+        [sessionKakaoId]
+    );
 
     // 카카오 로그인 시작 — 성공하면 브라우저가 카카오로 넘어간다(돌아올 때 페이지가 새로 뜬다)
     const signIn = useCallback(async () => {
@@ -136,6 +203,8 @@ export const useAuthAccess = () => {
     const checked = sessionKakaoId && verify.kakaoId === sessionKakaoId ? verify : null;
     const tableReady = checked ? checked.tableReady !== false : true;
     const error = checked ? checked.error : null;
+    const accessRequest = checked ? checked.accessRequest || null : null;
+    const requestReady = checked ? checked.requestReady !== false : true;
 
     let status = 'loading';
     if (sessionLoading) status = 'loading';
@@ -169,6 +238,9 @@ export const useAuthAccess = () => {
             signIn,
             signOut,
             refresh,
+            accessRequest,
+            requestReady,
+            requestAccess,
             dismissUrlError: () => setUrlError(null),
         }),
         [
@@ -188,6 +260,9 @@ export const useAuthAccess = () => {
             signIn,
             signOut,
             refresh,
+            accessRequest,
+            requestReady,
+            requestAccess,
         ]
     );
 };

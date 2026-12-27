@@ -87,13 +87,29 @@
     </div>
     <script type="module" src="/src/main.jsx"></script>
 
-    <!-- 6. 서비스 워커 등록 (PWA 설치 필수 조건) -->
+    <!-- 6. 서비스 워커 등록 (PWA 설치 필수 조건)
+         · updateViaCache:'none' — sw.js 자체를 HTTP 캐시에서 읽지 않고 늘 새 파일인지 확인한다.
+         · 새 워커는 skipWaiting 으로 바로 활성화되고, 예전 캐시는 activate 에서 지운다(public/sw.js).
+         · 앱을 다시 열 때(visibilitychange)도 새 배포가 있는지 한 번 더 확인한다. -->
     <script>
       if ('serviceWorker' in navigator) {
-        window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js')
-            .then((reg) => console.log('SW 등록 성공:', reg.scope))
-            .catch((err) => console.log('SW 등록 실패:', err));
+        window.addEventListener('load', function () {
+          navigator.serviceWorker
+            .register('/sw.js', { updateViaCache: 'none' })
+            .then(function (reg) {
+              var checkUpdate = function () {
+                if (reg && typeof reg.update === 'function') {
+                  reg.update().catch(function () {});
+                }
+              };
+              checkUpdate();
+              document.addEventListener('visibilitychange', function () {
+                if (document.visibilityState === 'visible') checkUpdate();
+              });
+            })
+            .catch(function (err) {
+              console.log('SW 등록 실패:', err);
+            });
         });
       }
     </script>
