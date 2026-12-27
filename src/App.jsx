@@ -221,6 +221,11 @@ function App() {
   const [heritagePhotos, setHeritagePhotos] = useState([]);
   const [heritageProcessing, setHeritageProcessing] = useState(0);
   const heritageOrderRef = useRef(0);
+  // 최신 전승사진 목록 — objectURL 정리 전에 «아직 쓰는 주소인지» 다시 확인할 때 쓴다
+  const heritagePhotosRef = useRef(heritagePhotos);
+  useEffect(() => {
+    heritagePhotosRef.current = heritagePhotos;
+  }, [heritagePhotos]);
 
   useEffect(() => {
     saveReportSettings(reportSettings);
@@ -267,6 +272,44 @@ function App() {
     setHeritagePhotos((prev) =>
       sortHeritagePhotos(prev.map((photo) => (photo.id === id ? { ...photo, ...patch } : photo)))
     );
+  }, []);
+
+  // 전승사진 한 장을 새 사진으로 통째로 교체(문서 작성 화면의 「사진 교체」) —
+  // 크랍 이력(originalUrl·crop)은 초기화하고, 더 이상 어떤 사진도 쓰지 않는 옛 objectURL 만 잠시 뒤 정리한다.
+  const handleReplaceHeritagePhoto = useCallback((id, blob) => {
+    const target = heritagePhotosRef.current.find((photo) => photo.id === id);
+    if (!target || !blob) return;
+    const nextPreviewUrl = URL.createObjectURL(blob);
+    const staleUrls = [target.previewUrl, target.originalUrl].filter((url) => url && url !== nextPreviewUrl);
+    setHeritagePhotos((prev) =>
+      sortHeritagePhotos(
+        prev.map((photo) =>
+          photo.id === id
+            ? {
+                ...photo,
+                blob,
+                previewUrl: nextPreviewUrl,
+                originalUrl: undefined,
+                originalWidth: undefined,
+                originalHeight: undefined,
+                width: undefined,
+                height: undefined,
+                crop: undefined,
+              }
+            : photo
+        )
+      )
+    );
+    if (staleUrls.length > 0) {
+      window.setTimeout(() => {
+        const current = heritagePhotosRef.current;
+        staleUrls.forEach((url) => {
+          if (!current.some((p) => p.previewUrl === url || p.originalUrl === url)) {
+            URL.revokeObjectURL(url);
+          }
+        });
+      }, 1500);
+    }
   }, []);
 
   const handleRemoveHeritagePhoto = useCallback((id) => {
@@ -340,7 +383,7 @@ function App() {
       <LectureProvider>
         <div className="jn-app-bg">
           <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-[1400px] flex-col px-3 sm:px-5 lg:px-7 pt-3 sm:pt-5 pb-20 lg:pb-6">
-            {/* 헤더 — (모바일 1줄) 로고 + 전수노트 / 미리보기 · 아바타 · (PC) + 일정 추가 · 단체 배지 */}
+            {/* 헤더 — (모바일 1줄) 로고 + 전수노트 / 문서 작성 · 아바타 · (PC) + 일정 추가 · 단체 배지 */}
             <header className="jn-header relative z-40 px-3 sm:px-5 py-2 lg:py-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 lg:gap-2.5 min-w-0">
                 <img
@@ -380,7 +423,7 @@ function App() {
                   className="jn-btn jn-btn-primary !py-2 !px-3 !text-[12.5px] lg:!py-2.5 lg:!px-3.5 lg:!text-[13.5px]"
                 >
                   <Play size={11} fill="currentColor" strokeWidth={1.5} />
-                  미리보기
+                  문서 작성
                 </button>
                 <AccountMenu auth={auth} onOpenSettings={openSettingsSection} organizationName={organizationName} />
               </div>
@@ -417,11 +460,20 @@ function App() {
             </div>
 
             <main className="mt-3.5 lg:mt-5 flex flex-1 flex-col lg:block">
-              <div className={isDesktop ? 'grid grid-cols-[1.08fr_0.92fr] gap-5 items-start' : 'flex flex-1 flex-col'}>
+              {/* PC 2단 — 좌우 카드 높이를 같게 맞추고(items-stretch) 화면 안 높이로 묶어,
+                  오른쪽 강의 목록이 길어지면 페이지가 늘어나지 않고 패널 안에서만 스크롤된다. */}
+              <div
+                data-main-grid
+                className={
+                  isDesktop
+                    ? 'grid grid-cols-[1.08fr_0.92fr] gap-5 items-stretch lg:h-[calc(100dvh-190px)] lg:min-h-[560px] lg:max-h-[840px]'
+                    : 'flex flex-1 flex-col'
+                }
+              >
                 <section
                   data-pane="calendar"
                   className={`jn-card p-3 sm:p-4 xl:p-5 ${
-                    isDesktop ? '' : view === 'calendar' ? 'flex flex-1 flex-col min-h-0' : 'hidden'
+                    isDesktop ? 'flex flex-col min-h-0 overflow-hidden' : view === 'calendar' ? 'flex flex-1 flex-col min-h-0' : 'hidden'
                   }`}
                 >
                   <CalendarView
@@ -437,7 +489,7 @@ function App() {
                 <section
                   data-pane="list"
                   className={`jn-card p-3 sm:p-4 xl:p-5 ${
-                    isDesktop ? 'lg:sticky lg:top-4' : view === 'list' ? 'block mt-3' : 'hidden'
+                    isDesktop ? 'flex flex-col min-h-0 overflow-hidden' : view === 'list' ? 'block mt-3' : 'hidden'
                   }`}
                 >
                   <ListView
@@ -506,6 +558,9 @@ function App() {
               roleLists={roleLists}
               vaultStatus={vault.status}
               customSignature={customSignature}
+              onChangeSignature={handleSignatureChange}
+              onUpdateHeritagePhoto={handleUpdateHeritagePhoto}
+              onReplaceHeritagePhoto={handleReplaceHeritagePhoto}
               onOpenSettings={openSettingsSection}
               onEditLecture={handlePreviewEditLecture}
               suspended={isSettingsOpen}
