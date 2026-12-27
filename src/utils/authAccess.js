@@ -137,12 +137,40 @@ export const cleanAuthUrl = () => {
 
 const hasAuthClient = () => !!(supabase && supabase.auth && typeof supabase.auth.signInWithOAuth === 'function');
 
+// Supabase 프로젝트에서 카카오 제공자가 켜져 있는지 미리 본다.
+// (켜지 않았는데 로그인 버튼을 누르면 Supabase 가 JSON 오류 페이지를 그대로 보여 주므로,
+//  그 전에 한국어 안내로 막는다. /auth/v1/settings 는 공개 설정이라 anon 키로 읽을 수 있다.)
+//   → true: 켜짐 · false: 꺼짐 · null: 확인 못 함(그대로 진행)
+const checkKakaoProviderEnabled = async () => {
+    try {
+        const url = supabase && supabase.supabaseUrl;
+        const key = supabase && supabase.supabaseKey;
+        if (!url) return null;
+        const headers = key ? { apikey: key, Authorization: `Bearer ${key}` } : {};
+        const res = await fetch(`${url}/auth/v1/settings`, { headers });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const external = data && data.external;
+        if (external && typeof external.kakao === 'boolean') return external.kakao;
+        return null;
+    } catch {
+        return null;
+    }
+};
+
 // 카카오 로그인 시작 — 카카오 → Supabase → window.location.origin 으로 돌아온다.
 // Supabase Authentication → URL Configuration → Redirect URLs 에
 //   https://hanjayee.vercel.app  (그리고 개발용 http://localhost:5173)이 등록되어 있어야 한다.
 export const signInWithKakao = async () => {
     if (!hasAuthClient()) {
         return { ok: false, error: '로그인 서버를 불러오지 못했어요. 잠시 후 다시 시도해 주세요.' };
+    }
+    const kakaoEnabled = await checkKakaoProviderEnabled();
+    if (kakaoEnabled === false) {
+        return {
+            ok: false,
+            error: '카카오 로그인이 아직 설정되지 않았어요. Supabase Authentication → Providers 에서 Kakao 를 켜 주세요.',
+        };
     }
     try {
         const { data, error } = await supabase.auth.signInWithOAuth({
