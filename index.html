@@ -3,19 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>강의내역</title>
+    <title>전수노트</title>
+    <meta name="description" content="가곡전수소 · 한자이 전수교육 기록장 — 강습일지, 사진, 실적·계획 보고서를 한 곳에서." />
+    <meta name="application-name" content="전수노트" />
+    <meta name="apple-mobile-web-app-title" content="전수노트" />
+    <meta name="theme-color" content="#2A4A4D" />
+
+    <!-- Open Graph · 공유 카드 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="전수노트" />
+    <meta property="og:title" content="전수노트 — 가곡전수소 · 한자이" />
+    <meta property="og:description" content="전수교육 기록을 한 곳에서. 강습일지 · A4 미리보기 · 한글(.hwpx)·PDF 출력." />
+    <meta property="og:image" content="/og-jeonsunote.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:url" content="https://hanjayee.vercel.app/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="전수노트 — 가곡전수소 · 한자이" />
+    <meta name="twitter:description" content="전수교육 기록을 한 곳에서. 강습일지 · A4 미리보기 · 한글(.hwpx)·PDF 출력." />
+    <meta name="twitter:image" content="/og-jeonsunote.png" />
 
     <!-- 1. 매니페스트 연결 -->
-    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="manifest" href="/manifest.json" />
 
-    <!-- 2. 파비콘 (업로드된 96x96 이미지 사용) -->
+    <!-- 2. 파비콘 -->
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-    
-    <!-- 3. 애플 터치 아이콘 (업로드된 애플 전용 이미지 사용) -->
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
-    <!-- 4. 테마 컬러 -->
-    <meta name="theme-color" content="#ffffff" />
+    <!-- 3. 애플 터치 아이콘 -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 
     <!-- 5. 빈 화면 방지: 앱이 뜨기 전 로딩 실패를 감지해 1회 자동 새로고침, 그래도 안 되면 안내 표시.
          새 배포 직후에는 이전 JS 파일이 404가 될 수 있다. 번들보다 먼저 실행되어야 한다. -->
@@ -62,9 +80,9 @@
   </head>
   <body>
     <div id="root">
-      <div id="boot" style="padding: 40vh 16px 0; text-align: center; color: #64748b; font-family: sans-serif">
+      <div id="boot" style="padding: 40vh 16px 0; text-align: center; color: #5b7375; font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif">
         <p id="boot-text">불러오는 중...</p>
-        <button id="boot-retry" type="button" onclick="location.reload()" style="display: none; margin-top: 16px; padding: 10px 20px; border: 0; border-radius: 12px; background: #4f46e5; color: #fff; font-size: 15px">다시 불러오기</button>
+        <button id="boot-retry" type="button" onclick="location.reload()" style="display: none; margin-top: 16px; padding: 10px 20px; border: 0; border-radius: 12px; background: #2A4A4D; color: #fff; font-size: 15px">다시 불러오기</button>
       </div>
     </div>
     <script type="module" src="/src/main.jsx"></script>

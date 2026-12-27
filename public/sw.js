@@ -1,12 +1,15 @@
-const CACHE_NAME = 'lecture-scheduler-v3';
+const CACHE_NAME = 'jeonsunote-v1';
 
 // 오프라인 대비 정적 아이콘/매니페스트만 캐시 (HTML/JS/CSS는 브라우저가 직접 처리)
 const urlsToCache = [
+  '/manifest.json',
   '/site.webmanifest',
-  '/web-app-manifest-192x192.png',
-  '/web-app-manifest-512x512.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/favicon.png',
   '/favicon-96x96.png',
-  '/apple-touch-icon.png'
+  '/apple-touch-icon.png',
+  '/logo-jeonsunote.png'
 ];
 
 self.addEventListener('install', (event) => {

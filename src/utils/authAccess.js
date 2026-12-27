@@ -1,4 +1,4 @@
-// 한자이 강습일지 · 카카오 로그인 + 허용 계정(카카오 회원번호 화이트리스트) 잠금
+// 전수노트 · 카카오 로그인 + 허용 계정(카카오 회원번호 화이트리스트) 잠금
 //
 // · 이 파일은 "누가 이 앱을 쓸 수 있는가"만 다룬다.
 //   명단 암호화 금고(rosterVaultCrypto.js · rosterVault.js · useRosterVault.js · RosterVaultPanel.jsx)는

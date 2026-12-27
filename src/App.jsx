@@ -1,39 +1,209 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { format, startOfMonth, parseISO } from 'date-fns';
+import { Calendar, List, Plus, Play, Settings as SettingsIcon, LogIn, LogOut, User, ChevronDown, LayoutGrid } from 'lucide-react';
 import { LectureProvider } from './context/LectureContext';
 import CalendarView from './components/CalendarView';
 import ListView from './components/ListView';
 import LectureForm from './components/LectureForm';
 import SettingsModal from './components/SettingsModal';
 import AuthGate from './components/AuthGate';
+import ReportPreviewModal from './components/ReportPreviewModal';
+import PolicyModal from './components/PolicyModal';
 import { useAuthAccess } from './hooks/useAuthAccess';
-import { Calendar, List, Settings as SettingsIcon } from 'lucide-react';
-import { format } from 'date-fns';
-import { loadReportSettings, saveReportSettings } from './utils/reportSettings';
+import { loadReportSettings, saveReportSettings, resolveOrganizationName } from './utils/reportSettings';
 import { useRosterVault } from './hooks/useRosterVault';
 import { loadRoleLists, saveRoleLists } from './utils/studentRoles';
 import { createHeritagePhoto, sortHeritagePhotos } from './utils/heritagePhotos';
+import { loadCustomSignature, saveCustomSignature } from './utils/signatureProcessor';
+
+// 데스크톱(lg: 1024px 이상) — 달력과 월간 목록을 2단으로 함께 띄운다
+const useIsDesktop = () => {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(min-width: 1024px)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e) => setIsDesktop(e.matches);
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else mq.removeListener(onChange);
+    };
+  }, []);
+  return isDesktop;
+};
+
+// 카카오 프로필 사진 주소 — user_metadata / kakao identity_data 순서로 찾는다
+const avatarUrlOf = (user) => {
+  if (!user) return '';
+  const meta = user.user_metadata || {};
+  const direct = meta.avatar_url || meta.profile_image || meta.picture || '';
+  if (direct) return String(direct);
+  const identities = Array.isArray(user.identities) ? user.identities : [];
+  const kakao = identities.find((identity) => identity && String(identity.provider || '').toLowerCase() === 'kakao');
+  const data = (kakao && kakao.identity_data) || {};
+  return String(data.avatar_url || data.profile_image || data.picture || '');
+};
+
+// 헤더 우측 원형 아바타 + 드롭다운 — 내 계정/단체 설정 · 로그인/로그아웃 · (2차) 관리자(/admin)
+const AccountMenu = ({ auth, onOpenSettings }) => {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const signedIn = !!(auth && auth.signedIn);
+  const nickname = (auth && auth.nickname) || '';
+  const avatarUrl = avatarUrlOf(auth && auth.user);
+  const initial = nickname ? nickname.trim().slice(0, 1) : '';
+  const statusLabel = !signedIn
+    ? '로그인하지 않음'
+    : auth && auth.allowed
+      ? '허용된 계정'
+      : auth && auth.loading
+        ? '확인 중…'
+        : '카카오 로그인됨';
+
+  return (
+    <div className="relative shrink-0" ref={wrapRef}>
+      <button
+        type="button"
+        data-account-avatar
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="내 계정 메뉴"
+        title={nickname || '내 계정'}
+        onClick={() => setOpen((v) => !v)}
+        className="relative flex h-[40px] w-[40px] items-center justify-center rounded-full border-2 border-white/90 bg-[#2A4A4D]/[0.08] text-[15px] font-bold text-[#2A4A4D] shadow-[0_4px_12px_-4px_rgba(42,74,77,0.35)] overflow-hidden transition-transform active:scale-95 hover:shadow-[0_6px_16px_-4px_rgba(42,74,77,0.45)]"
+      >
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+        ) : initial ? (
+          <span>{initial}</span>
+        ) : (
+          <User size={18} strokeWidth={2} />
+        )}
+        <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-white shadow-sm">
+          <ChevronDown size={10} className="text-[#5b7576]" />
+        </span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          data-account-menu
+          className="absolute right-0 mt-2 z-50 w-60 rounded-2xl border border-white/90 bg-white/95 backdrop-blur-2xl p-2 shadow-glass animate-fade-in"
+        >
+          <div className="px-2.5 py-2 mb-1">
+            <p className="text-[13px] font-bold text-[#203436] truncate">{nickname || '로그인 전'}</p>
+            <p className="mt-0.5 text-[11px] font-medium text-[#7b9192]">{statusLabel}</p>
+          </div>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-account-settings
+            onClick={() => {
+              setOpen(false);
+              onOpenSettings('organization');
+            }}
+            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#27474a] hover:bg-[#2A4A4D]/[0.07] transition-colors"
+          >
+            <SettingsIcon size={15} strokeWidth={1.9} />
+            내 계정/단체 설정
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            data-account-auth
+            onClick={() => {
+              setOpen(false);
+              if (signedIn) {
+                if (auth && auth.signOut) auth.signOut();
+              } else if (auth && auth.signIn) {
+                auth.signIn();
+              }
+            }}
+            className="w-full flex items-center gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#27474a] hover:bg-[#2A4A4D]/[0.07] transition-colors"
+          >
+            {signedIn ? <LogOut size={15} strokeWidth={1.9} /> : <LogIn size={15} strokeWidth={1.9} />}
+            {signedIn ? '로그아웃' : '로그인 (카카오)'}
+          </button>
+
+          {/* 2차 예정: workspace_id + /admin 관리자 화면 자리 — 지금은 자리만 표시한다 */}
+          <div className="my-1 h-px bg-[#2A4A4D]/[0.08]" />
+          <div
+            role="menuitem"
+            aria-disabled="true"
+            data-account-admin
+            title="2차 예정 — 관리자(/admin)"
+            className="w-full flex items-center justify-between gap-2 rounded-xl px-2.5 py-2.5 text-[12.5px] font-semibold text-[#9aadae] cursor-not-allowed"
+          >
+            <span className="flex items-center gap-2">
+              <LayoutGrid size={15} strokeWidth={1.9} />
+              관리자 (/admin)
+            </span>
+            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-[#2A4A4D]/[0.06] text-[#7b9192]">2차 예정</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 function App() {
-  const [view, setView] = useState('calendar'); // 'calendar' or 'list'
+  const [view, setView] = useState('calendar'); // 모바일 탭: 'calendar' | 'list'
+  const isDesktop = useIsDesktop();
 
   // 카카오 로그인 상태 + 허용 계정 확인 — 잠금 스위치(VITE_REQUIRE_AUTH)가 꺼져 있으면
-  // AuthGate 는 앱을 그대로 그리고, 설정 화면에서만 로그인 상태를 보여 준다.
+  // AuthGate 는 앱을 그대로 그리고, 아바타 메뉴·설정에서만 로그인 상태를 보여 준다.
   const auth = useAuthAccess();
+
+  // 달력·목록 공유 상태 — 선택한 달과 날짜 (PC 2단 연동 · 모바일 강조)
+  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(new Date()));
+  const [selectedDate, setSelectedDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
 
   // Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [selectedDate, setSelectedDate] = useState(null);
   const [editingLecture, setEditingLecture] = useState(null);
+
+  // 미리보기 · 전송 모달 · 안내(약관) 모달
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  const [policyDoc, setPolicyDoc] = useState(null); // null | 'terms' | 'privacy' | 'security'
 
   // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리) · 명단(암호화 금고 또는 이 기기 전용)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [reportSettings, setReportSettings] = useState(loadReportSettings);
+  // 보유자 서명 이미지(설정에서 올린 커스텀 서명 — 없으면 기본 서명)
+  const [customSignature, setCustomSignature] = useState(loadCustomSignature);
   // 명단: localStorage 폴백 + 비밀번호로 암호화한 금고(열었을 때만 메모리에 복호화)
   const vault = useRosterVault();
   const roster = vault.roster;
   const setRoster = vault.setRoster;
-  // 목록 화면의 「설정에서 금고 열기」로 들어오면 금고 패널로 스크롤
+  // 설정 모달에서 스크롤해 보여 줄 영역 ('vault' | 'signature' | 'submission' | 'contact' | 'organization')
   const [settingsFocus, setSettingsFocus] = useState(null);
+  const openSettingsSection = useCallback((section) => {
+    setSettingsFocus(typeof section === 'string' ? section : null);
+    setIsSettingsOpen(true);
+  }, []);
   const openSettingsForVault = useCallback(() => {
     setSettingsFocus('vault');
     setIsSettingsOpen(true);
@@ -52,14 +222,18 @@ function App() {
     saveReportSettings(reportSettings);
   }, [reportSettings]);
 
-  // 명단 저장: 금고를 쓰지 않을 때는 이 기기(localStorage), 금고를 쓰면 암호화해서 서버
-  // (useRosterVault 안에서 처리한다 — 평문을 서버로 보내지 않는다)
   useEffect(() => {
     saveRoleLists(roleLists);
   }, [roleLists]);
 
   const handleSettingsChange = useCallback((patch) => {
     setReportSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleSignatureChange = useCallback((dataUrl) => {
+    // 저장은 이미 SettingsModal 안에서 끝났지만, 여기서도 한 번 더 맞춰 둔다
+    saveCustomSignature(dataUrl || '');
+    setCustomSignature(dataUrl || '');
   }, []);
 
   const handleAddHeritagePhotos = useCallback(async (files) => {
@@ -95,7 +269,6 @@ function App() {
     setHeritagePhotos((prev) => {
       const target = prev.find((photo) => photo.id === id);
       if (target && target.previewUrl) URL.revokeObjectURL(target.previewUrl);
-      // 크랍 전 원본 주소가 남아 있으면 함께 정리한다
       if (target && target.originalUrl && target.originalUrl !== target.previewUrl) {
         URL.revokeObjectURL(target.originalUrl);
       }
@@ -129,102 +302,234 @@ function App() {
 
   const closeForm = () => {
     setIsFormOpen(false);
-    setSelectedDate(null);
     setEditingLecture(null);
   };
 
+  // 헤더 「+ 일정 추가」 — 고른 날짜(없으면 오늘)로 새 일정
+  const handleAddClick = () => {
+    let target = new Date();
+    if (selectedDate) {
+      try {
+        const d = parseISO(selectedDate);
+        if (!Number.isNaN(d.getTime())) target = d;
+      } catch {
+        target = new Date();
+      }
+    }
+    openForm(target);
+  };
+
+  // 미리보기 자동 점검 칩 → 해당 일정 수정으로 바로 이동
+  const handlePreviewEditLecture = useCallback(
+    (lecture) => {
+      if (!lecture) return;
+      setIsPreviewOpen(false);
+      openEditForm(lecture);
+    },
+    []
+  );
+
+  const organizationName = resolveOrganizationName(reportSettings);
+
   return (
     <AuthGate auth={auth}>
-    <LectureProvider>
-      <div className="container min-h-screen max-w-xl mx-auto pb-4 transition-colors">
-        <header className="flex items-center justify-between mb-1 pt-2.5 px-4">
-          <div>
-            <h1 className="text-lg font-bold text-slate-800 tracking-tight">
-              한자이 강습일지
-            </h1>
-          </div>
+      <LectureProvider>
+        <div className="jn-app-bg">
+          <div className="relative z-10 mx-auto w-full max-w-[1400px] px-3 sm:px-5 lg:px-7 pt-3 sm:pt-5 pb-6">
+            {/* 헤더 — 로고 + 전수노트 + 단체 배지 / + 일정 추가 · 미리보기 · 전송 · 아바타 */}
+            <header className="jn-header relative z-40 px-3.5 sm:px-5 py-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="/logo-jeonsunote.png"
+                  alt="전수노트 로고"
+                  className="h-10 w-10 lg:h-11 lg:w-11 shrink-0 object-contain drop-shadow-sm"
+                  draggable="false"
+                />
+                <h1 className="text-[20px] lg:text-[23px] font-bold tracking-tight text-[#203436] leading-none shrink-0">
+                  전수노트
+                </h1>
+                <span className="jn-badge" data-org-badge title={organizationName}>
+                  {organizationName}
+                </span>
+              </div>
 
-          <div className="flex items-center gap-1.5">
-            {/* View Toggle */}
-            <div className="flex bg-slate-100 rounded-lg p-1">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  data-header-add
+                  onClick={handleAddClick}
+                  className="jn-btn flex-1 sm:flex-none !py-2.5"
+                >
+                  <Plus size={15} strokeWidth={2.2} />
+                  일정 추가
+                </button>
+                <button
+                  type="button"
+                  data-header-preview
+                  onClick={() => setIsPreviewOpen(true)}
+                  className="jn-btn jn-btn-primary flex-1 sm:flex-none !py-2.5"
+                >
+                  <Play size={12} fill="currentColor" strokeWidth={1.5} />
+                  미리보기 · 전송
+                </button>
+                <AccountMenu auth={auth} onOpenSettings={openSettingsSection} />
+              </div>
+            </header>
+
+            {/* 모바일 탭 — 캘린더 / 목록 */}
+            <div className="lg:hidden mt-3 flex items-center gap-1 p-1 rounded-2xl bg-white/55 backdrop-blur-xl border border-white/80 shadow-glass-sm w-fit">
               <button
+                type="button"
+                data-mobile-tab="calendar"
                 onClick={() => setView('calendar')}
-                aria-label="캘린더 보기"
-                className={`p-2 rounded-md transition-all ${view === 'calendar' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
+                  view === 'calendar'
+                    ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.14)]'
+                    : 'text-[#68807f]'
+                }`}
               >
-                <Calendar size={18} />
+                <Calendar size={14} />
+                달력
               </button>
-              <div className="w-[1px] bg-slate-200 mx-1 my-1"></div>
               <button
+                type="button"
+                data-mobile-tab="list"
                 onClick={() => setView('list')}
-                aria-label="목록 보기"
-                className={`p-2 rounded-md transition-all ${view === 'list' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
+                  view === 'list'
+                    ? 'bg-white text-[#2A4A4D] shadow-[0_2px_8px_rgba(42,74,77,0.14)]'
+                    : 'text-[#68807f]'
+                }`}
               >
-                <List size={18} />
+                <List size={14} />
+                목록
               </button>
             </div>
-            {/* Settings */}
-            <button
-              type="button"
-              onClick={() => setIsSettingsOpen(true)}
-              aria-label="설정"
-              title="설정"
-              data-settings-open
-              className="p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-100 transition-colors active:scale-95"
-            >
-              <SettingsIcon size={18} strokeWidth={1.75} />
-            </button>
-          </div>
-        </header>
 
-        <main className="flex-1 overflow-visible relative min-h-[600px] h-[calc(100vh-100px)]">
-          {view === 'calendar' ? (
-            <CalendarView onOpenForm={openForm} onEdit={openEditForm} />
-          ) : (
-            <ListView
-              onEdit={openEditForm}
+            <main className="mt-3 lg:mt-5">
+              <div className={isDesktop ? 'grid grid-cols-[1.08fr_0.92fr] gap-5 items-start' : 'block'}>
+                <section
+                  data-pane="calendar"
+                  className={`jn-card p-3 sm:p-4 xl:p-5 ${
+                    isDesktop ? '' : view === 'calendar' ? 'block' : 'hidden'
+                  }`}
+                >
+                  <CalendarView
+                    onOpenForm={openForm}
+                    onEdit={openEditForm}
+                    currentMonth={currentMonth}
+                    onMonthChange={setCurrentMonth}
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                  />
+                </section>
+
+                <section
+                  data-pane="list"
+                  className={`jn-card p-3 sm:p-4 xl:p-5 ${
+                    isDesktop ? 'lg:sticky lg:top-4' : view === 'list' ? 'block mt-3' : 'hidden'
+                  }`}
+                >
+                  <ListView
+                    onEdit={openEditForm}
+                    reportSettings={reportSettings}
+                    heritagePhotos={heritagePhotos}
+                    roster={roster}
+                    roleLists={roleLists}
+                    vaultStatus={vault.status}
+                    onOpenSettings={openSettingsForVault}
+                    focusMonth={isDesktop ? currentMonth : null}
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    onOpenPreview={() => setIsPreviewOpen(true)}
+                  />
+                </section>
+              </div>
+            </main>
+
+            {/* 푸터 — 이용약관 · 개인정보처리방침 · 보안 안내 */}
+            <footer className="mt-6 flex items-center justify-center gap-2.5 text-[11.5px] font-medium text-[#6a8283]">
+              <button
+                type="button"
+                data-footer-doc="terms"
+                onClick={() => setPolicyDoc('terms')}
+                className="hover:text-[#2A4A4D] transition-colors"
+              >
+                이용약관
+              </button>
+              <span className="text-[#b3c1c0]">·</span>
+              <button
+                type="button"
+                data-footer-doc="privacy"
+                onClick={() => setPolicyDoc('privacy')}
+                className="hover:text-[#2A4A4D] transition-colors"
+              >
+                개인정보처리방침
+              </button>
+              <span className="text-[#b3c1c0]">·</span>
+              <button
+                type="button"
+                data-footer-doc="security"
+                onClick={() => setPolicyDoc('security')}
+                className="hover:text-[#2A4A4D] transition-colors"
+              >
+                보안 안내
+              </button>
+            </footer>
+          </div>
+
+          {isFormOpen && (
+            <LectureForm
+              key={editingLecture ? `edit-${editingLecture.id}` : `new-${selectedDate}`}
+              selectedDate={selectedDate}
+              existingLecture={editingLecture}
+              roleLists={roleLists}
+              onClose={closeForm}
+            />
+          )}
+
+          {isPreviewOpen && (
+            <ReportPreviewModal
               reportSettings={reportSettings}
               heritagePhotos={heritagePhotos}
               roster={roster}
               roleLists={roleLists}
               vaultStatus={vault.status}
-              onOpenSettings={openSettingsForVault}
+              customSignature={customSignature}
+              onOpenSettings={openSettingsSection}
+              onEditLecture={handlePreviewEditLecture}
+              onClose={() => setIsPreviewOpen(false)}
             />
           )}
-        </main>
 
-        {isFormOpen && (
-          <LectureForm
-            key={editingLecture ? `edit-${editingLecture.id}` : `new-${selectedDate}`}
-            selectedDate={selectedDate}
-            existingLecture={editingLecture}
-            roleLists={roleLists}
-            onClose={closeForm}
-          />
-        )}
+          {isSettingsOpen && (
+            <SettingsModal
+              settings={reportSettings}
+              onChangeSettings={handleSettingsChange}
+              roster={roster}
+              onChangeRoster={setRoster}
+              vault={vault}
+              focusSection={settingsFocus}
+              roleLists={roleLists}
+              onChangeRoleLists={setRoleLists}
+              photos={heritagePhotos}
+              processing={heritageProcessing}
+              onAddFiles={handleAddHeritagePhotos}
+              onUpdatePhoto={handleUpdateHeritagePhoto}
+              onRemovePhoto={handleRemoveHeritagePhoto}
+              onClearPhotos={handleClearHeritagePhotos}
+              auth={auth}
+              customSignature={customSignature}
+              onChangeSignature={handleSignatureChange}
+              onClose={closeSettings}
+            />
+          )}
 
-        {isSettingsOpen && (
-          <SettingsModal
-            settings={reportSettings}
-            onChangeSettings={handleSettingsChange}
-            roster={roster}
-            onChangeRoster={setRoster}
-            vault={vault}
-            focusVault={settingsFocus === 'vault'}
-            roleLists={roleLists}
-            onChangeRoleLists={setRoleLists}
-            photos={heritagePhotos}
-            processing={heritageProcessing}
-            onAddFiles={handleAddHeritagePhotos}
-            onUpdatePhoto={handleUpdateHeritagePhoto}
-            onRemovePhoto={handleRemoveHeritagePhoto}
-            onClearPhotos={handleClearHeritagePhotos}
-            auth={auth}
-            onClose={closeSettings}
-          />
-        )}
-      </div>
-    </LectureProvider>
+          {policyDoc && (
+            <PolicyModal doc={policyDoc} onSelect={setPolicyDoc} onClose={() => setPolicyDoc(null)} />
+          )}
+        </div>
+      </LectureProvider>
     </AuthGate>
   );
 }

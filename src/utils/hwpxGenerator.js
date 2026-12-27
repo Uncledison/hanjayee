@@ -2,6 +2,7 @@ import { format, parseISO } from 'date-fns';
 import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from './reportSettings';
 import { INSTRUCTORS, formatRoleCaption } from './studentRoles';
 import { normalizeRoster } from './rosterStorage';
+import { dataUrlToBytes, loadCustomSignature } from './signatureProcessor';
 
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
@@ -1547,8 +1548,25 @@ const resolvePublicAssetUrl = (file) => {
     return `${String(base).replace(/\/?$/, '/')}${file}`;
 };
 
-/** 2부 계획서 서명 이미지 — 실패하면 null 로 넘어가 「(서명)」 글자가 남는다 */
+/** 2부 계획서 서명 이미지 — 실패하면 null 로 넘어가 「(서명)」 글자가 남는다
+ *  설정에서 올린 보유자 서명(로컬 저장)이 있으면 그것을, 없으면 지금까지 쓰던
+ *  public/signature-hanjayee.png (어머님 서명)를 그대로 쓴다. */
 const loadSignatureAsset = async () => {
+    try {
+        // ① 설정에서 올린 보유자 서명 — 브라우저에서 배경을 투명하게 다듬어 저장한 PNG data URL
+        const custom = loadCustomSignature();
+        if (custom) {
+            const decoded = dataUrlToBytes(custom);
+            if (decoded && decoded.mime === 'image/png') {
+                const size = readPngSize(decoded.bytes);
+                if (size && size.w && size.h) {
+                    return { bytes: decoded.bytes, pixW: size.w, pixH: size.h, isPng: true, isCustom: true };
+                }
+            }
+        }
+    } catch (err) {
+        console.warn('올린 서명 이미지를 읽지 못해 기본 서명으로 대체합니다:', err && err.message ? err.message : err);
+    }
     try {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = controller ? setTimeout(() => controller.abort(), SIGNATURE_FETCH_TIMEOUT_MS) : null;
@@ -1566,7 +1584,7 @@ const loadSignatureAsset = async () => {
         const size = readPngSize(bytes) || readJpegSize(bytes);
         if (!size || !size.w || !size.h) return null;
         const isPng = bytes[0] === 0x89 && bytes[1] === 0x50;
-        return { bytes, pixW: size.w, pixH: size.h, isPng };
+        return { bytes, pixW: size.w, pixH: size.h, isPng, isCustom: false };
     } catch (err) {
         console.warn(
             '서명 이미지를 불러오지 못해 「(서명)」 글자로 대체합니다:',
@@ -1578,29 +1596,79 @@ const loadSignatureAsset = async () => {
 
 // 2부 서명 그림 — 원본 <hp:pic> XML 을 태그·속성·수치 그대로 옮긴다(표 문단의 </hp:tbl> 바로 뒤에 둔다).
 // 글자처럼 취급하지 않고(treatAsChar="0") 글 뒤로(BEHIND_TEXT) 종이 기준 절대 좌표에 띄운다.
-const buildPlanSignaturePicXml = () =>
-    `<hp:pic id="${SIGNATURE_PIC_ID}" zOrder="${SIGNATURE_Z_ORDER}" numberingType="PICTURE" textWrap="BEHIND_TEXT" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${SIGNATURE_INST_ID}" reverse="0">` +
-    `<hp:offset x="0" y="${SIGNATURE_OFFSET_Y}"/>` +
-    `<hp:orgSz width="${SIGNATURE_ORG_W}" height="${SIGNATURE_ORG_H}"/>` +
-    `<hp:curSz width="${SIGNATURE_W}" height="${SIGNATURE_H}"/>` +
-    '<hp:flip horizontal="0" vertical="0"/>' +
-    '<hp:rotationInfo angle="0" centerX="3445" centerY="1884" rotateimage="1"/>' +
-    '<hp:renderingInfo>' +
-    '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="-574"/>' +
-    `<hc:scaMatrix e1="${SIGNATURE_SCALE_X}" e2="0" e3="0" e4="0" e5="${SIGNATURE_SCALE_Y}" e6="574"/>` +
-    '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
-    '</hp:renderingInfo>' +
-    `<hc:img binaryItemIDRef="${SIGNATURE_ITEM_ID}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>` +
-    `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${SIGNATURE_ORG_W}" y="0"/><hc:pt2 x="${SIGNATURE_ORG_W}" y="${SIGNATURE_ORG_H}"/><hc:pt3 x="0" y="${SIGNATURE_ORG_H}"/></hp:imgRect>` +
-    `<hp:imgClip left="0" right="${SIGNATURE_IMG_DIM_W}" top="0" bottom="${SIGNATURE_IMG_DIM_H}"/>` +
-    '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
-    `<hp:imgDim dimwidth="${SIGNATURE_IMG_DIM_W}" dimheight="${SIGNATURE_IMG_DIM_H}"/>` +
-    '<hp:effects/>' +
-    `<hp:sz width="${SIGNATURE_W}" widthRelTo="ABSOLUTE" height="${SIGNATURE_H}" heightRelTo="ABSOLUTE" protect="0"/>` +
-    `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="${SIGNATURE_VERT_OFFSET}" horzOffset="${SIGNATURE_HORZ_OFFSET}"/>` +
-    '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
-    '<hp:shapeComment>그림입니다.\n원본 그림의 이름: 어머니 사인.png\n원본 그림의 크기: 가로 534pixel, 세로 242pixel</hp:shapeComment>' +
-    '</hp:pic>';
+//
+// 기본 서명(public/signature-hanjayee.png)은 원본 수치를 한 자도 바꾸지 않는다.
+// 설정에서 올린 커스텀 서명은 모양·비율이 달라서, 원본과 «같은 중심·같은 상자» 안에
+// 비율을 지켜 맞춘 크기로 계산한다 — 「(서명)」 글자 뒤 같은 자리에 놓인다.
+const SIGNATURE_BOX_CENTER_X = SIGNATURE_HORZ_OFFSET + SIGNATURE_W / 2;
+const SIGNATURE_BOX_CENTER_Y = SIGNATURE_VERT_OFFSET + SIGNATURE_H / 2;
+
+const computeCustomSignatureGeometry = (signature) => {
+    const pixW = Math.max(1, Math.round(signature.pixW));
+    const pixH = Math.max(1, Math.round(signature.pixH));
+    const fit = Math.min(SIGNATURE_W / pixW, SIGNATURE_H / pixH);
+    const dispW = Math.max(1, Math.round(pixW * fit));
+    const dispH = Math.max(1, Math.round(pixH * fit));
+    const dimW = Math.max(1, Math.round(pixW * 75)); // 96dpi → 1px = 0.75pt = 75 HWPUNIT
+    const dimH = Math.max(1, Math.round(pixH * 75));
+    return {
+        dispW,
+        dispH,
+        dimW,
+        dimH,
+        horzOffset: Math.round(SIGNATURE_BOX_CENTER_X - dispW / 2),
+        vertOffset: Math.round(SIGNATURE_BOX_CENTER_Y - dispH / 2),
+        scaleX: (dispW / dimW).toFixed(6),
+        scaleY: (dispH / dimH).toFixed(6),
+    };
+};
+
+const buildPlanSignaturePicXml = (signature = null) => {
+    const custom = !!(signature && signature.isCustom);
+    const g = custom
+        ? computeCustomSignatureGeometry(signature)
+        : {
+              dispW: SIGNATURE_W,
+              dispH: SIGNATURE_H,
+              dimW: SIGNATURE_IMG_DIM_W,
+              dimH: SIGNATURE_IMG_DIM_H,
+              horzOffset: SIGNATURE_HORZ_OFFSET,
+              vertOffset: SIGNATURE_VERT_OFFSET,
+              scaleX: SIGNATURE_SCALE_X,
+              scaleY: SIGNATURE_SCALE_Y,
+          };
+    const orgW = custom ? g.dimW : SIGNATURE_ORG_W;
+    const orgH = custom ? g.dimH : SIGNATURE_ORG_H;
+    const rotationCx = custom ? Math.round(g.dispW / 2) : 3445; // 기본 서명 원본 값 그대로
+    const rotationCy = custom ? Math.round(g.dispH / 2) : 1884;
+    const comment = custom
+        ? `그림입니다.\n원본 그림의 이름: 보유자 서명.png\n원본 그림의 크기: 가로 ${signature.pixW}pixel, 세로 ${signature.pixH}pixel`
+        : '그림입니다.\n원본 그림의 이름: 어머니 사인.png\n원본 그림의 크기: 가로 534pixel, 세로 242pixel';
+    return (
+        `<hp:pic id="${SIGNATURE_PIC_ID}" zOrder="${SIGNATURE_Z_ORDER}" numberingType="PICTURE" textWrap="BEHIND_TEXT" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" href="" groupLevel="0" instid="${SIGNATURE_INST_ID}" reverse="0">` +
+        `<hp:offset x="0" y="${SIGNATURE_OFFSET_Y}"/>` +
+        `<hp:orgSz width="${orgW}" height="${orgH}"/>` +
+        `<hp:curSz width="${g.dispW}" height="${g.dispH}"/>` +
+        '<hp:flip horizontal="0" vertical="0"/>' +
+        `<hp:rotationInfo angle="0" centerX="${rotationCx}" centerY="${rotationCy}" rotateimage="1"/>` +
+        '<hp:renderingInfo>' +
+        '<hc:transMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="-574"/>' +
+        `<hc:scaMatrix e1="${g.scaleX}" e2="0" e3="0" e4="0" e5="${g.scaleY}" e6="574"/>` +
+        '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/>' +
+        '</hp:renderingInfo>' +
+        `<hc:img binaryItemIDRef="${SIGNATURE_ITEM_ID}" bright="0" contrast="0" effect="REAL_PIC" alpha="0"/>` +
+        `<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="${orgW}" y="0"/><hc:pt2 x="${orgW}" y="${orgH}"/><hc:pt3 x="0" y="${orgH}"/></hp:imgRect>` +
+        `<hp:imgClip left="0" right="${g.dimW}" top="0" bottom="${g.dimH}"/>` +
+        '<hp:inMargin left="0" right="0" top="0" bottom="0"/>' +
+        `<hp:imgDim dimwidth="${g.dimW}" dimheight="${g.dimH}"/>` +
+        '<hp:effects/>' +
+        `<hp:sz width="${g.dispW}" widthRelTo="ABSOLUTE" height="${g.dispH}" heightRelTo="ABSOLUTE" protect="0"/>` +
+        `<hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="1" holdAnchorAndSO="0" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="${g.vertOffset}" horzOffset="${g.horzOffset}"/>` +
+        '<hp:outMargin left="0" right="0" top="0" bottom="0"/>' +
+        `<hp:shapeComment>${escapeXml(comment)}</hp:shapeComment>` +
+        '</hp:pic>'
+    );
+};
 
 // 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
 const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, signature = null }) => {
@@ -1892,7 +1960,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
         rowCount: totalRows,
         height: tableHeight,
         // 서명 그림은 표 문단의 </hp:tbl> 바로 뒤에 둔다(원본과 같은 자리·같은 run)
-        signatureXml: signature ? buildPlanSignaturePicXml() : '',
+        signatureXml: signature ? buildPlanSignaturePicXml(signature) : '',
         xml:
             `<hp:tbl id="2" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="1" rowCnt="${totalRows}" colCnt="5" cellSpacing="0" borderFillIDRef="3" noAdjust="0">` +
             `<hp:sz width="${PLAN_TABLE_WIDTH}" widthRelTo="ABSOLUTE" height="${tableHeight}" heightRelTo="ABSOLUTE" protect="0"/>` +

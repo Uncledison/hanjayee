@@ -1,22 +1,26 @@
 {
-  "short_name": "강의내역",
-  "name": "강의내역",
+  "name": "전수노트",
+  "short_name": "전수노트",
+  "description": "가곡전수소 · 한자이 전수교육 기록장 — 강습일지, 사진, 실적·계획 보고서를 한 곳에서.",
+  "lang": "ko",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F5F2EC",
+  "theme_color": "#2A4A4D",
   "icons": [
     {
-      "src": "/web-app-manifest-192x192.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/web-app-manifest-512x512.png",
+      "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     }
-  ],
-  "start_url": "/",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff"
+  ]
 }

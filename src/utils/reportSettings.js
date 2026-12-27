@@ -5,9 +5,13 @@
 //   · planScheduleText        : 내년도 전수교육 계획서 공통 일정 (한 줄)
 //   · planDefaultText         : 계획서 월별 기본 문구 (여러 줄)
 //   · planItems               : 12개월 추가 메모 (빈 문자열이면 없음)
+//   · organizationName        : 헤더 배지에 보이는 단체명 (기본 '가곡전수소 · 한자이')
+//   · contactEmail            : 「미리보기 · 전송」의 담당자 이메일 (1차에서는 mailto 안내에만 사용)
 // 비워 두면 각 기본값으로 되돌아간다.
 
 export const REPORT_SETTINGS_KEY = 'hanjayee_report_settings';
+export const DEFAULT_ORGANIZATION_NAME = '가곡전수소 · 한자이';
+export const DEFAULT_CONTACT_EMAIL = '';
 export const DEFAULT_PART2_TITLE = '전수장학생 사진';
 export const DEFAULT_PART3_TITLE = '전승사진';
 export const DEFAULT_SUBMISSION_DATE = '2026-12-22';
@@ -47,7 +51,12 @@ export const DEFAULT_REPORT_SETTINGS = {
     planScheduleText: DEFAULT_PLAN_SCHEDULE,
     planDefaultText: DEFAULT_PLAN_TEXT,
     planItems: DEFAULT_PLAN_NOTES,
+    organizationName: DEFAULT_ORGANIZATION_NAME,
+    contactEmail: DEFAULT_CONTACT_EMAIL,
 };
+
+// 간단한 이메일 형식 확인 — 틀리면 입력칸에 안내만 띄운다(저장은 그대로).
+export const isValidEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 
 const asText = (value, fallback) => (typeof value === 'string' ? value : fallback);
 
@@ -90,6 +99,8 @@ export const normalizeReportSettings = (raw) => ({
     planScheduleText: asText(raw && raw.planScheduleText, DEFAULT_PLAN_SCHEDULE),
     planDefaultText: asText(raw && raw.planDefaultText, DEFAULT_PLAN_TEXT),
     planItems: asPlanItems(raw && raw.planItems),
+    organizationName: asText(raw && raw.organizationName, DEFAULT_ORGANIZATION_NAME),
+    contactEmail: asText(raw && raw.contactEmail, DEFAULT_CONTACT_EMAIL),
 });
 
 export const loadReportSettings = () => {
@@ -114,11 +125,25 @@ export const saveReportSettings = (settings) => {
                 planScheduleText: normalized.planScheduleText.trim(),
                 planDefaultText: normalized.planDefaultText.trim(),
                 planItems: normalized.planItems,
+                organizationName: normalized.organizationName.trim(),
+                contactEmail: normalized.contactEmail.trim(),
             })
         );
     } catch {
         // 저장소를 쓸 수 없는 환경(사생활 보호 모드 등)에서도 앱은 그대로 동작한다
     }
+};
+
+/** 헤더 배지에 보여 줄 단체명 — 비어 있으면 기본값 */
+export const resolveOrganizationName = (settings) => {
+    const value = settings && typeof settings.organizationName === 'string' ? settings.organizationName.trim() : '';
+    return value || DEFAULT_ORGANIZATION_NAME;
+};
+
+/** 「미리보기 · 전송」에 쓸 담당자 이메일 — 비어 있으면 '' */
+export const resolveContactEmail = (settings) => {
+    const value = settings && typeof settings.contactEmail === 'string' ? settings.contactEmail.trim() : '';
+    return value;
 };
 
 /** 문서에 실제로 찍을 사진 페이지 제목 — 빈칸이면 기본값 */

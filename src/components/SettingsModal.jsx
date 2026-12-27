@@ -25,7 +25,9 @@ import {
     DEFAULT_PLAN_SCHEDULE,
     DEFAULT_PLAN_TEXT,
     DEFAULT_SUBMISSION_DATE,
+    DEFAULT_ORGANIZATION_NAME,
     formatSubmissionDate,
+    isValidEmail,
     resolvePartTitles,
 } from '../utils/reportSettings';
 import {
@@ -50,6 +52,7 @@ import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
 import PhotoCropModal from './PhotoCropModal';
 import RosterVaultPanel from './RosterVaultPanel';
 import AuthAccessPanel from './AuthAccessPanel';
+import SignatureSettingsSection from './SignatureSettingsSection';
 import {
     FACE_MODEL_LOAD_ERROR,
     FACE_NOT_FOUND_ERROR,
@@ -188,6 +191,15 @@ const BANK_NAMES = [
 ];
 const BANK_LIST_ID = 'hanjayee-bank-list';
 
+// 「미리보기 · 전송」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
+const FOCUS_SELECTORS = {
+    vault: '[data-vault-panel]',
+    signature: '[data-signature-section]',
+    submission: '[data-submission-date-section]',
+    contact: '[data-contact-section]',
+    organization: '[data-organization-section]',
+};
+
 const SettingsModal = ({
     settings,
     onChangeSettings,
@@ -204,6 +216,9 @@ const SettingsModal = ({
     onRemovePhoto,
     onClearPhotos,
     auth,
+    customSignature = '',
+    onChangeSignature,
+    focusSection = null,
     onClose,
 }) => {
     const fileInputRef = useRef(null);
@@ -451,14 +466,16 @@ const SettingsModal = ({
         return () => window.removeEventListener('keydown', onKey);
     }, [onClose, cropPhotoId, postcodeTarget]);
 
-    // 목록의 「설정에서 금고 열기」로 들어왔을 때는 금고 패널이 바로 보이도록 스크롤한다
+    // 목록의 「설정에서 금고 열기」·미리보기의 점검 칩으로 들어왔을 때 해당 영역이 바로 보이도록 스크롤한다
     useEffect(() => {
-        if (!focusVault) return;
-        const panel = document.querySelector('[data-vault-panel]');
+        const section = focusSection || (focusVault ? 'vault' : null);
+        if (!section) return;
+        const selector = FOCUS_SELECTORS[section] || FOCUS_SELECTORS.vault;
+        const panel = document.querySelector(selector);
         if (panel && typeof panel.scrollIntoView === 'function') {
             panel.scrollIntoView({ block: 'center' });
         }
-    }, [focusVault]);
+    }, [focusSection, focusVault]);
 
     // 기준 얼굴 프로필
     const handleToggleFace = () => {
@@ -694,7 +711,7 @@ const SettingsModal = ({
                 <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0 border-b border-slate-100">
                     <div className="flex items-center gap-2">
                         <SlidersHorizontal size={17} className="text-indigo-500" strokeWidth={1.8} />
-                        <h3 className="text-base font-bold text-slate-800">설정</h3>
+                        <h3 className="text-base font-bold text-slate-800">내 계정 · 단체 설정</h3>
                     </div>
                     <button
                         type="button"
@@ -707,6 +724,65 @@ const SettingsModal = ({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-4 py-4 space-y-6">
+                    {/* 단체 배지 이름 — 헤더의 전수노트 옆에 보이는 이름 */}
+                    <section data-organization-section>
+                        <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">단체 배지 이름</h4>
+                        <label htmlFor="report-organization-name" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                            헤더 배지에 표시할 이름
+                        </label>
+                        <input
+                            id="report-organization-name"
+                            data-report-organization-name
+                            aria-label="단체 배지 이름"
+                            type="text"
+                            value={settings.organizationName ?? DEFAULT_ORGANIZATION_NAME}
+                            placeholder={DEFAULT_ORGANIZATION_NAME}
+                            maxLength={40}
+                            onChange={(e) => onChangeSettings({ organizationName: e.target.value })}
+                            className="block w-full text-sm font-medium !py-2.5 !px-3"
+                        />
+                        <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+                            헤더의 <span className="font-semibold text-slate-500">전수노트</span> 옆 배지에 보입니다. 비워 두면
+                            기본값 ‘{DEFAULT_ORGANIZATION_NAME}’으로 나옵니다.
+                        </p>
+                    </section>
+
+                    {/* 담당자 이메일 — 1차는 mailto 안내에만 사용 */}
+                    <section data-contact-section>
+                        <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">
+                            담당자 이메일 <span className="font-normal text-slate-400">(선택)</span>
+                        </h4>
+                        <label htmlFor="report-contact-email" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                            보고서를 보낼 담당자 이메일
+                        </label>
+                        <input
+                            id="report-contact-email"
+                            data-report-contact-email
+                            aria-label="담당자 이메일"
+                            type="email"
+                            inputMode="email"
+                            value={settings.contactEmail ?? ''}
+                            placeholder="예: 담당자@example.com"
+                            onChange={(e) => onChangeSettings({ contactEmail: e.target.value })}
+                            className="block w-full text-sm font-medium !py-2.5 !px-3"
+                        />
+                        {String(settings.contactEmail || '').trim() !== '' && !isValidEmail(settings.contactEmail) && (
+                            <p className="mt-1.5 text-[11px] font-medium text-red-500">
+                                이메일 형식을 확인해 주세요. (예: name@example.com)
+                            </p>
+                        )}
+                        <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
+                            「미리보기 · 전송」에서 이 주소로 메일 앱을 열거나 주소를 복사하는 데 씁니다. 메일에 파일을
+                            자동으로 붙여 보내는 서버는 <span className="font-semibold text-slate-500">2차 예정</span>입니다.
+                        </p>
+                    </section>
+
+                    {/* 보유자 서명 이미지 — 배경 투명·여백 정리 → 계획서 글 뒤로 */}
+                    <SignatureSettingsSection
+                        customSignature={customSignature}
+                        onChangeSignature={onChangeSignature || (() => {})}
+                    />
+
                     {/* 제출 날짜 — 접속한 날짜로 바뀌지 않는 고정 제출일 */}
                     <section data-submission-date-section>
                         <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">제출 날짜</h4>

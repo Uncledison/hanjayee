@@ -1,4 +1,4 @@
-// 한자이 강습일지 · 접근 잠금 화면 (카카오 로그인 + 카카오 회원번호 허용 목록 확인)
+// 전수노트 · 접근 잠금 화면 (카카오 로그인 + 카카오 회원번호 허용 목록 확인)
 //
 // · AUTH_REQUIRED(Vercel 환경변수 VITE_REQUIRE_AUTH=true)가 켜져 있을 때만 앱을 감싼다.
 //   꺼져 있으면(지금 기본값) children 을 그대로 그린다 — 앱은 예전과 똑같이 동작한다.
@@ -26,7 +26,7 @@ const Card = ({ status, children }) => (
         data-auth-gate={status}
         className="w-full min-h-[100dvh] flex items-center justify-center px-5 py-10"
     >
-        <div className="w-full max-w-sm bg-white rounded-3xl border border-slate-100 shadow-xl shadow-slate-200/60 px-6 py-8 text-center animate-fade-in">
+        <div className="w-full max-w-sm bg-white/75 backdrop-blur-2xl rounded-[28px] border border-white/80 shadow-glass px-6 py-8 text-center animate-fade-in">
             {children}
         </div>
     </div>
@@ -82,12 +82,16 @@ const AuthGate = ({ auth, children }) => {
         const message = (auth && (auth.signInError || auth.urlError)) || '';
         return (
             <Card status="signed-out">
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-500 text-2xl font-bold">
-                    한
-                </div>
-                <CardTitle>한자이 강습일지</CardTitle>
-                <p className="mt-2.5 text-sm text-slate-500 leading-relaxed">
-                    가족과 전수자만 쓰는 강습 기록장이에요.
+                <img
+                    src="/logo-jeonsunote.png"
+                    alt=""
+                    className="mx-auto mb-3 h-16 w-16 object-contain drop-shadow-sm"
+                    draggable="false"
+                />
+                <CardTitle>전수노트</CardTitle>
+                <p className="mt-1.5 text-[12.5px] font-semibold text-[#2A4A4D]">가곡전수소 · 한자이</p>
+                <p className="mt-3 text-sm text-slate-500 leading-relaxed">
+                    전수교육 기록장에 오신 것을 환영해요.
                     <br />
                     카카오 계정으로 들어와 주세요.
                 </p>

@@ -1,12 +1,24 @@
-import { useState, useRef } from 'react';
-import { format, startOfMonth, endOfMonth, eachDayOfInterval, isSameDay, addMonths, subMonths, getDay } from 'date-fns';
+import { useRef, useState } from 'react';
+import {
+    format,
+    startOfMonth,
+    endOfMonth,
+    eachDayOfInterval,
+    isSameDay,
+    isSameMonth,
+    addMonths,
+    startOfWeek,
+    endOfWeek,
+    parseISO,
+} from 'date-fns';
 import { ko } from 'date-fns/locale';
 import { ChevronLeft, ChevronRight, Plus, X, Clock, MapPin, Camera } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
-import LectureForm from './LectureForm';
+import { lectureShortLabel } from '../utils/reportHelpers';
 
-const CalendarView = ({ onOpenForm, onEdit }) => {
-    const [currentDate, setCurrentDate] = useState(new Date());
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+
+const CalendarView = ({ onOpenForm, onEdit, currentMonth, onMonthChange, selectedDate, onSelectDate }) => {
     const [selectedMultiDate, setSelectedMultiDate] = useState(null);
     const touchStartRef = useRef({ x: 0, y: 0 });
     const justSwipedRef = useRef(false);
@@ -15,6 +27,10 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
 
     const getDatePhotoCount = (dateStr) =>
         getLecturesByDate(dateStr).reduce((sum, l) => sum + getPhotosForLecture(l.id).length, 0);
+
+    const goMonth = (delta) => {
+        if (typeof onMonthChange === 'function') onMonthChange(addMonths(currentMonth, delta));
+    };
 
     const handleTouchStart = (e) => {
         if (e.touches.length !== 1) return;
@@ -28,25 +44,15 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
         const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
         if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
             justSwipedRef.current = true;
-            if (dx < 0) {
-                setCurrentDate(prev => addMonths(prev, 1));
-            } else {
-                setCurrentDate(prev => subMonths(prev, 1));
-            }
+            goMonth(dx < 0 ? 1 : -1);
         }
     };
 
-    const monthStart = startOfMonth(currentDate);
-    const monthEnd = endOfMonth(currentDate);
-    const startDate = monthStart;
-    const endDate = monthEnd;
-
-    // Generate days for grid
-    const daysInMonth = eachDayOfInterval({ start: startDate, end: endDate });
-
-    // Padding days for start of month (Mon, Tue...)
-    const startDayOfWeek = getDay(monthStart); // 0 (Sun) - 6 (Sat)
-    const paddingDays = Array(startDayOfWeek).fill(null);
+    const monthStart = startOfMonth(currentMonth);
+    const monthEnd = endOfMonth(currentMonth);
+    const gridStart = startOfWeek(monthStart, { weekStartsOn: 0 });
+    const gridEnd = endOfWeek(monthEnd, { weekStartsOn: 0 });
+    const gridDays = eachDayOfInterval({ start: gridStart, end: gridEnd });
 
     const handleDateClick = (date) => {
         if (justSwipedRef.current) {
@@ -54,6 +60,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
             return;
         }
         const dateStr = format(date, 'yyyy-MM-dd');
+        if (typeof onSelectDate === 'function') onSelectDate(dateStr);
         const dayLectures = getLecturesByDate(dateStr);
         if (dayLectures.length === 1) {
             onEdit(dayLectures[0]);
@@ -66,117 +73,150 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
 
     const modalLectures = selectedMultiDate
         ? [...getLecturesByDate(format(selectedMultiDate, 'yyyy-MM-dd'))].sort((a, b) =>
-            (a.startTime || '').localeCompare(b.startTime || '')
-        )
+              (a.startTime || '').localeCompare(b.startTime || '')
+          )
         : [];
 
-    const getDayContent = (date) => {
-        const dateStr = format(date, 'yyyy-MM-dd');
-        const dayLectures = getLecturesByDate(dateStr);
-        if (dayLectures.length > 0) {
-            return (
-                <div className="absolute bottom-2 flex gap-1">
-                    {dayLectures.slice(0, 1).map((_, i) => (
-                        <div key={i} className="w-1.5 h-1.5 rounded-full bg-indigo-500 shadow-sm" />
-                    ))}
-                    {dayLectures.length > 1 && <div className="w-1.5 h-1.5 rounded-full bg-slate-400" />}
-                </div>
-            );
-        }
-        return null;
-    };
+    const selectedMonthValid = selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate);
 
     return (
         <div
-            className="flex flex-col h-full animate-fade-in px-2 relative touch-pan-y"
+            className="flex flex-col h-full animate-fade-in relative touch-pan-y"
             onTouchStart={handleTouchStart}
             onTouchEnd={handleTouchEnd}
+            data-calendar-view
         >
             {/* Header */}
-            <div className="flex items-center justify-between mb-3 pt-1 px-2">
-                <h2 className="text-3xl font-bold text-slate-700 tracking-tight">
-                    {format(currentDate, 'yyyy')}년 <span className="text-indigo-600">{format(currentDate, 'M')}월</span>
+            <div className="flex items-center justify-between mb-3 px-1">
+                <h2 className="text-[22px] lg:text-[26px] font-bold text-[#203436] tracking-tight">
+                    {format(currentMonth, 'yyyy')}년{' '}
+                    <span className="text-[#2A4A4D]">{format(currentMonth, 'M')}월</span>
                 </h2>
-                <div className="flex gap-2">
-                    <button onClick={() => setCurrentDate(subMonths(currentDate, 1))} className="p-2 rounded-full hover:bg-white text-slate-500 hover:text-indigo-600 hover:shadow-md transition-all active:scale-95">
-                        <ChevronLeft size={24} />
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        onClick={() => goMonth(-1)}
+                        aria-label="이전 달"
+                        className="p-2 rounded-full text-[#55706f] hover:bg-white hover:text-[#2A4A4D] hover:shadow-md transition-all active:scale-95"
+                    >
+                        <ChevronLeft size={22} />
                     </button>
-                    <button onClick={() => setCurrentDate(addMonths(currentDate, 1))} className="p-2 rounded-full hover:bg-white text-slate-500 hover:text-indigo-600 hover:shadow-md transition-all active:scale-95">
-                        <ChevronRight size={24} />
+                    <button
+                        type="button"
+                        onClick={() => goMonth(1)}
+                        aria-label="다음 달"
+                        className="p-2 rounded-full text-[#55706f] hover:bg-white hover:text-[#2A4A4D] hover:shadow-md transition-all active:scale-95"
+                    >
+                        <ChevronRight size={22} />
                     </button>
                 </div>
             </div>
 
             {/* Weekdays */}
-            <div className="grid grid-cols-7 mb-4 text-center text-slate-400 text-xs font-semibold uppercase tracking-wider">
-                {['일', '월', '화', '수', '목', '금', '토'].map((day, i) => (
-                    <div key={day} className={`py-2 ${i === 0 ? 'text-rose-500' : i === 6 ? 'text-indigo-500' : ''}`}>{day}</div>
+            <div className="grid grid-cols-7 text-center text-[12px] font-semibold tracking-wide pb-2">
+                {WEEKDAYS.map((day, i) => (
+                    <div
+                        key={day}
+                        className={`py-1 ${
+                            i === 0 ? 'text-[#a6554d]' : i === 6 ? 'text-[#4a7391]' : 'text-[#6f8385]'
+                        }`}
+                    >
+                        {day}
+                    </div>
                 ))}
             </div>
 
-            {/* Calendar Grid */}
-            <div className="grid grid-cols-7 gap-2 auto-rows-fr pb-24 flex-1">
-                {paddingDays.map((_, i) => (
-                    <div key={`padding-${i}`} className="aspect-square" />
-                ))}
-                {daysInMonth.map(date => {
+            {/* Calendar Grid — 은은한 격자선 */}
+            <div className="jn-cal-grid" role="grid" aria-label={`${format(currentMonth, 'yyyy년 M월')} 달력`}>
+                {gridDays.map((date, idx) => {
+                    const col = idx % 7;
+                    const inMonth = isSameMonth(date, currentMonth);
                     const isToday = isSameDay(date, new Date());
                     const dateStr = format(date, 'yyyy-MM-dd');
-                    const hasLecture = getLecturesByDate(dateStr).length > 0;
+                    const dayLectures = getLecturesByDate(dateStr);
+                    const hasLecture = dayLectures.length > 0;
                     const photoCount = getDatePhotoCount(dateStr);
+                    const isSelected = selectedMonthValid && selectedDate === dateStr;
+                    const label = hasLecture ? lectureShortLabel(dayLectures[0]) : '';
+
+                    if (!inMonth) {
+                        return (
+                            <div
+                                key={dateStr}
+                                aria-hidden="true"
+                                className="jn-cal-cell is-other min-h-[52px] lg:min-h-[70px]"
+                            >
+                                <span className="jn-cal-num text-[13px] lg:text-[15px] font-medium leading-none">
+                                    {format(date, 'd')}
+                                </span>
+                            </div>
+                        );
+                    }
 
                     return (
-                        <div
-                            key={date.toString()}
+                        <button
+                            key={dateStr}
+                            type="button"
+                            role="gridcell"
+                            data-calendar-day={dateStr}
+                            aria-pressed={isSelected}
+                            aria-label={`${format(date, 'M월 d일')}${hasLecture ? `, 강습 ${dayLectures.length}건` : ''}`}
                             onClick={() => handleDateClick(date)}
-                            className={`
-                  aspect-square rounded-2xl flex flex-col items-center justify-center cursor-pointer transition-all relative overflow-hidden group border border-transparent
-                  ${isToday
-                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-200'
-                                    : hasLecture
-                                        ? 'bg-white border-indigo-100 text-slate-700 shadow-sm'
-                                        : 'hover:bg-white hover:shadow-sm text-slate-600'
-                                }
-                `}
+                            className={`jn-cal-cell min-h-[52px] lg:min-h-[70px] ${
+                                col === 0 ? 'is-sun' : ''
+                            } ${col === 6 ? 'is-sat' : ''} ${isToday ? 'is-today' : ''} ${
+                                isSelected ? 'is-selected' : ''
+                            }`}
                         >
-                            <span className={`text-base font-medium z-10 ${isToday ? 'font-bold' : ''}`}>
+                            <span
+                                className={`jn-cal-num text-[13px] lg:text-[15px] leading-none ${
+                                    isToday
+                                        ? isSelected
+                                            ? 'font-extrabold text-[#2A4A4D]'
+                                            : 'flex h-6 w-6 items-center justify-center rounded-full bg-[#2A4A4D] text-white font-bold'
+                                        : 'font-medium'
+                                }`}
+                            >
                                 {format(date, 'd')}
                             </span>
+                            {hasLecture && (
+                                <span className="jn-cal-event">
+                                    <i aria-hidden="true" />
+                                    <span className="truncate">{label}</span>
+                                    {dayLectures.length > 1 && (
+                                        <span className="text-[#6d8785]">+{dayLectures.length - 1}</span>
+                                    )}
+                                </span>
+                            )}
                             {photoCount > 0 && (
                                 <span
                                     aria-label={`사진 ${photoCount}장`}
-                                    className={`absolute top-1 right-1 z-10 flex items-center gap-0.5 text-[9px] font-bold leading-none ${isToday ? 'text-white/90' : 'text-sky-500'}`}
+                                    className="absolute top-1.5 right-1.5 flex items-center gap-0.5 text-[9px] font-bold leading-none text-[#5f8f89]"
                                 >
                                     <Camera size={10} />
                                 </span>
                             )}
-                            {getDayContent(date)}
-                        </div>
+                        </button>
                     );
                 })}
             </div>
 
-            {/* FAB to add lecture today/selected */}
-            <button
-                onClick={() => onOpenForm(new Date())}
-                className="absolute bottom-8 right-4 w-14 h-14 rounded-full bg-slate-900 text-white shadow-xl shadow-slate-900/20 flex items-center justify-center hover:scale-105 active:scale-95 transition-all z-30"
-            >
-                <Plus size={28} />
-            </button>
-
+            {gridDays.length > 0 && selectedMonthValid && !isSameMonth(parseISO(selectedDate), currentMonth) && (
+                <p className="sr-only">선택한 날짜는 다른 달에 있습니다.</p>
+            )}
             {/* 같은 날 일정이 2개 이상일 때 선택 모달 */}
             {selectedMultiDate && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-3"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-[#102325]/40 backdrop-blur-sm p-3"
                     onClick={() => setSelectedMultiDate(null)}
                 >
                     <div
-                        className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-4 max-h-[80dvh] flex flex-col animate-fade-in"
+                        className="w-full max-w-md bg-white/95 backdrop-blur-2xl rounded-3xl border border-white/80 shadow-2xl p-4 max-h-[80dvh] flex flex-col animate-fade-in"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex items-center justify-between mb-3 shrink-0">
                             <div className="flex items-center gap-2">
-                                <h3 className="text-lg font-bold text-slate-800">
+                                <h3 className="text-lg font-bold text-[#203436]">
                                     {format(selectedMultiDate, 'M월 d일 (E)', { locale: ko })}
                                 </h3>
                                 <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-indigo-50 text-indigo-600">
@@ -184,6 +224,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                                 </span>
                             </div>
                             <button
+                                type="button"
                                 onClick={() => setSelectedMultiDate(null)}
                                 className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
                             >
@@ -191,7 +232,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                             </button>
                         </div>
 
-                        <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5">
+                        <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5 custom-scrollbar">
                             {modalLectures.map((lecture) => (
                                 <button
                                     key={lecture.id}
@@ -237,7 +278,7 @@ const CalendarView = ({ onOpenForm, onEdit }) => {
                                 setSelectedMultiDate(null);
                                 onOpenForm(targetDate);
                             }}
-                            className="mt-3 w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-800 active:scale-[0.99] transition-all shrink-0"
+                            className="mt-3 w-full py-2.5 rounded-xl bg-[#2A4A4D] text-white text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#223E40] active:scale-[0.99] transition-all shrink-0"
                         >
                             <Plus size={16} />
                             이 날짜에 새 일정 추가

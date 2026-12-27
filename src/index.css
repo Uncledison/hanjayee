@@ -1,63 +1,29 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* 전수노트 — 애플 글라스모피즘
+   은은한 웜 아이보리(#F5F2EC) + 옅은 청자·하늘빛 미스트 위에 반투명 밀키 글라스 카드, 송묵(#2A4A4D) 포인트. */
+
 @layer base {
   body {
-    @apply antialiased text-slate-900 bg-slate-50 transition-colors duration-300;
+    @apply antialiased transition-colors duration-300;
   }
-}
-
-.glass-panel {
-  @apply bg-white/70 backdrop-blur-xl border border-white/40 shadow-xl shadow-indigo-100/50 rounded-3xl;
-}
-
-.btn-primary {
-  @apply bg-indigo-500 hover:bg-indigo-600 text-white font-medium px-4 py-2 rounded-xl transition-all active:scale-95 shadow-lg shadow-indigo-500/20;
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.3s ease-out forwards;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-/* Custom Scrollbar for cleaner look */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  @apply bg-slate-300 rounded-full;
 }
 
 :root {
-  --primary: #6366f1;
-  --primary-dark: #4f46e5;
-  --secondary: #ec4899;
-  --accent: #8b5cf6;
-  --background: #f8fafc;
-  --surface: rgba(255, 255, 255, 0.8);
-  --glass-border: rgba(255, 255, 255, 0.5);
-  --text: #0f172a;
-  --radius: 16px;
-  --font-main: 'Inter', sans-serif;
+  --primary: #2a4a4d;
+  --primary-dark: #223e40;
+  --secondary: #9a6b52;
+  --accent: #5f8f89;
+  --background: #f5f2ec;
+  --surface: rgba(255, 255, 255, 0.68);
+  --glass-border: rgba(255, 255, 255, 0.72);
+  --text: #17282a;
+  --muted: #5c7476;
+  --radius: 24px;
+  --font-main: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', Roboto, sans-serif;
 }
 
 * {
@@ -70,22 +36,20 @@
 body {
   font-family: var(--font-main);
   background-color: var(--background);
-  /* Light, airy gradient */
   background-image:
-    radial-gradient(at 0% 0%, hsla(253, 16%, 96%, 1) 0, transparent 50%),
-    radial-gradient(at 50% 0%, hsla(225, 39%, 94%, 1) 0, transparent 50%),
-    radial-gradient(at 100% 0%, hsla(339, 49%, 96%, 1) 0, transparent 50%);
+    radial-gradient(1100px 760px at 6% -12%, rgba(253, 249, 241, 0.95) 0%, rgba(253, 249, 241, 0) 62%),
+    radial-gradient(1000px 720px at 102% -4%, rgba(207, 228, 235, 0.75) 0%, rgba(207, 228, 235, 0) 58%),
+    radial-gradient(900px 700px at 88% 104%, rgba(205, 227, 219, 0.7) 0%, rgba(205, 227, 219, 0) 58%),
+    linear-gradient(160deg, #f6f3ed 0%, #eef2ec 48%, #e4eeec 100%);
   background-attachment: fixed;
   color: var(--text);
   min-height: 100vh;
-  display: flex;
-  justify-content: center;
   overflow-x: hidden;
 }
 
 #root {
   width: 100%;
-  max-width: 600px;
+  max-width: none;
   margin: 0 auto;
   padding: 0;
   min-height: 100vh;
@@ -93,60 +57,90 @@ body {
   flex-direction: column;
 }
 
-.container {
-  padding: 20px;
-  width: 100%;
-}
-
-/* Glassmorphism Utilities */
-.glass {
+/* 유리 질감 카드 */
+.glass-panel {
   background: var(--surface);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(22px) saturate(1.15);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+  box-shadow:
+    0 14px 40px -18px rgba(42, 74, 77, 0.22),
+    0 2px 8px rgba(42, 74, 77, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
 }
 
-/* Typography */
-h1,
-h2,
-h3 {
-  font-weight: 700;
-  letter-spacing: -0.025em;
-  color: #1e293b;
+.glass {
+  background: var(--surface);
+  backdrop-filter: blur(18px) saturate(1.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.1);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 26px -14px rgba(42, 74, 77, 0.2);
 }
 
-button {
-  font-family: inherit;
-  cursor: pointer;
-  border: none;
-  background: none;
+/* 전수노트 공통 버튼 */
+.jn-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(42, 74, 77, 0.08);
+  color: #22383a;
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 9px 14px;
+  transition: background 0.16s, box-shadow 0.16s, transform 0.1s, color 0.16s;
+  white-space: nowrap;
+}
+.jn-btn:hover {
+  background: #fff;
+  box-shadow: 0 4px 14px rgba(42, 74, 77, 0.14);
+}
+.jn-btn:active {
+  transform: scale(0.97);
+}
+.jn-btn-primary {
+  background: linear-gradient(180deg, #33585b 0%, #2a4a4d 100%);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  box-shadow: 0 8px 18px -8px rgba(42, 74, 77, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+.jn-btn-primary:hover {
+  background: linear-gradient(180deg, #2e5154 0%, #223e40 100%);
+  box-shadow: 0 10px 22px -8px rgba(42, 74, 77, 0.6);
+}
+.jn-btn-soft {
+  background: rgba(42, 74, 77, 0.07);
+  border-color: rgba(42, 74, 77, 0.08);
+  color: #2a4a4d;
+  box-shadow: none;
+}
+.jn-btn-soft:hover {
+  background: rgba(42, 74, 77, 0.12);
 }
 
-input,
-textarea,
-select {
-  font-family: inherit;
-  background: rgba(255, 255, 255, 0.8);
-  border: 1px solid #e2e8f0;
-  color: #0f172a;
-  padding: 12px;
-  border-radius: 12px;
-  width: 100%;
-  outline: none;
-  transition: all 0.2s;
+.jn-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: rgba(42, 74, 77, 0.08);
+  border: 1px solid rgba(42, 74, 77, 0.06);
+  color: #37575a;
+  font-weight: 600;
+  font-size: 12.5px;
+  padding: 4px 11px;
+  letter-spacing: -0.01em;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-input:focus,
-textarea:focus,
-select:focus {
-  border-color: var(--primary);
-  background: white;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
-}
-
-/* Utils */
+/* 정렬 유틸 */
 .flex-center {
   display: flex;
   align-items: center;
@@ -159,21 +153,275 @@ select:focus {
   justify-content: space-between;
 }
 
-.btn-primary {
-  background: linear-gradient(135deg, var(--primary) 0%, var(--accent) 100%);
-  color: white;
+/* 전수노트 배경 장식 — 웜 아이보리·청자 미스트 */
+.jn-app-bg {
+  position: relative;
+  min-height: 100vh;
+  width: 100%;
+  overflow-x: clip;
+}
+.jn-app-bg::before,
+.jn-app-bg::after {
+  content: '';
+  position: fixed;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 9999px;
+  filter: blur(70px);
+  opacity: 0.65;
+}
+.jn-app-bg::before {
+  width: 46vw;
+  height: 46vw;
+  max-width: 720px;
+  max-height: 720px;
+  right: -12vw;
+  top: -18vw;
+  background: radial-gradient(circle at 40% 40%, rgba(186, 216, 227, 0.85), rgba(186, 216, 227, 0) 68%);
+}
+.jn-app-bg::after {
+  width: 42vw;
+  height: 42vw;
+  max-width: 660px;
+  max-height: 660px;
+  left: -14vw;
+  bottom: -20vw;
+  background: radial-gradient(circle at 55% 45%, rgba(206, 228, 218, 0.8), rgba(206, 228, 218, 0) 68%);
+}
+
+.jn-header {
+  background: rgba(255, 255, 255, 0.66);
+  backdrop-filter: blur(24px) saturate(1.18);
+  -webkit-backdrop-filter: blur(24px) saturate(1.18);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 24px;
+  box-shadow:
+    0 16px 40px -22px rgba(42, 74, 77, 0.28),
+    0 2px 8px rgba(42, 74, 77, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.jn-card {
+  background: rgba(255, 255, 255, 0.66);
+  backdrop-filter: blur(22px) saturate(1.15);
+  -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 26px;
+  box-shadow:
+    0 18px 44px -24px rgba(42, 74, 77, 0.3),
+    0 2px 10px rgba(42, 74, 77, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+/* 달력 셀 — 격자선은 grid gap 배경으로 긋고, 선택한 날은 안쪽 링으로 강조한다 */
+.jn-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  background: rgba(42, 74, 77, 0.13);
+  border: 1px solid rgba(42, 74, 77, 0.1);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.jn-cal-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 8px;
+  background: rgba(255, 255, 255, 0.56);
+  cursor: pointer;
+  transition: background 0.15s, box-shadow 0.15s;
+  color: #243638;
+}
+.jn-cal-cell:hover {
+  background: rgba(255, 255, 255, 0.92);
+}
+.jn-cal-cell.is-selected {
+  z-index: 2;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 2px rgba(95, 143, 137, 0.62), 0 8px 18px -10px rgba(42, 74, 77, 0.45);
+}
+.jn-cal-cell.is-other {
+  background: rgba(255, 255, 255, 0.22);
+  color: #b6c1c0;
+  cursor: default;
+}
+.jn-cal-cell.is-other:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.jn-cal-cell.is-sun .jn-cal-num {
+  color: #a6554d;
+}
+.jn-cal-cell.is-sat .jn-cal-num {
+  color: #4a7391;
+}
+/* 오늘 날짜 — 선택되지 않았을 때만 숫자를 진한 송묵 원 안의 흰 글씨로 보여 준다 */
+.jn-cal-cell.is-today:not(.is-selected) .jn-cal-num {
+  color: #fff;
+}
+.jn-cal-cell.is-other .jn-cal-num {
+  color: #b3bcba;
+}
+.jn-cal-event {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1.3;
   font-weight: 600;
-  padding: 12px 24px;
-  border-radius: 12px;
-  box-shadow: 0 4px 10px rgba(99, 102, 241, 0.3);
-  transition: transform 0.1s, box-shadow 0.2s;
+  color: #2f6663;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jn-cal-event i {
+  flex: none;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: #5f8f89;
+  display: inline-block;
 }
 
-.btn-primary:hover {
-  box-shadow: 0 6px 15px rgba(99, 102, 241, 0.4);
-  transform: translateY(-1px);
+/* 스크롤바 */
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(42, 74, 77, 0.22);
+  border-radius: 999px;
 }
 
-.btn-primary:active {
-  transform: scale(0.98);
+/* 버튼 기본 */
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid rgba(42, 74, 77, 0.25);
+  outline-offset: 1px;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-in {
+  animation: fadeIn 0.28s ease-out forwards;
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-slide-up {
+  animation: slideUp 0.26s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+
+/* ───────────────────────── A4 미리보기 · 인쇄 ───────────────────────── */
+.a4-sheet-wrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.a4-page {
+  width: 794px;
+  min-height: 1123px;
+  background: #ffffff;
+  color: #162022;
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 16px 46px -20px rgba(23, 42, 44, 0.35), 0 2px 8px rgba(23, 42, 44, 0.08);
+  border-radius: 3px;
+  font-family: 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+  text-align: left;
+}
+.a4-page table {
+  border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed;
+}
+.a4-page .a4-table th,
+.a4-page .a4-table td {
+  border: 1px solid #2c3436;
+  padding: 4px 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.a4-page .a4-table th {
+  background: #ececec;
+  font-weight: 700;
+  text-align: center;
+}
+
+/* 인쇄 전용 포털 — 화면에서는 숨고 인쇄에서만 보인다 */
+.print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  html,
+  body {
+    background: #fff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    display: block !important;
+    overflow: visible !important;
+  }
+  #root {
+    display: none !important;
+  }
+  .print-portal {
+    display: block !important;
+  }
+  .print-portal .a4-page {
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    transform: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+  .print-portal .a4-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
 }
