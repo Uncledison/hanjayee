@@ -102,7 +102,20 @@ export const useRosterVault = () => {
         const seq = (seqRef.current += 1);
         setSaving(true);
         setSaveError('');
+        // 앞선 저장이 아직 끝나지 않았으면 그것이 끝난 뒤에 올린다 (늦게 온 옛 저장이 새 저장을 덮지 않도록)
+        const previous = inflightRef.current;
         const task = (async () => {
+            if (previous) {
+                try {
+                    await previous;
+                } catch {
+                    // 앞선 저장의 실패는 그 호출이 처리한다
+                }
+            }
+            if (seqRef.current !== seq || keyRef.current !== keyInfo) {
+                if (seqRef.current === seq) setSaving(false);
+                return false;
+            }
             try {
                 const envelope = await createVaultEnvelope(rosterValue, keyInfo);
                 if (seqRef.current !== seq || keyRef.current !== keyInfo) return false;
