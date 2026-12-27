@@ -4,6 +4,8 @@ import CalendarView from './components/CalendarView';
 import ListView from './components/ListView';
 import LectureForm from './components/LectureForm';
 import SettingsModal from './components/SettingsModal';
+import AuthGate from './components/AuthGate';
+import { useAuthAccess } from './hooks/useAuthAccess';
 import { Calendar, List, Settings as SettingsIcon } from 'lucide-react';
 import { format } from 'date-fns';
 import { loadReportSettings, saveReportSettings } from './utils/reportSettings';
@@ -13,6 +15,10 @@ import { createHeritagePhoto, sortHeritagePhotos } from './utils/heritagePhotos'
 
 function App() {
   const [view, setView] = useState('calendar'); // 'calendar' or 'list'
+
+  // 카카오 로그인 상태 + 허용 계정 확인 — 잠금 스위치(VITE_REQUIRE_AUTH)가 꺼져 있으면
+  // AuthGate 는 앱을 그대로 그리고, 설정 화면에서만 로그인 상태를 보여 준다.
+  const auth = useAuthAccess();
 
   // Form State
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -128,6 +134,7 @@ function App() {
   };
 
   return (
+    <AuthGate auth={auth}>
     <LectureProvider>
       <div className="container min-h-screen max-w-xl mx-auto pb-4 transition-colors">
         <header className="flex items-center justify-between mb-1 pt-2.5 px-4">
@@ -212,11 +219,13 @@ function App() {
             onUpdatePhoto={handleUpdateHeritagePhoto}
             onRemovePhoto={handleRemoveHeritagePhoto}
             onClearPhotos={handleClearHeritagePhotos}
+            auth={auth}
             onClose={closeSettings}
           />
         )}
       </div>
     </LectureProvider>
+    </AuthGate>
   );
 }
 

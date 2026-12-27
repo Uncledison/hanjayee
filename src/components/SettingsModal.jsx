@@ -49,6 +49,7 @@ import {
 import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
 import PhotoCropModal from './PhotoCropModal';
 import RosterVaultPanel from './RosterVaultPanel';
+import AuthAccessPanel from './AuthAccessPanel';
 import {
     FACE_MODEL_LOAD_ERROR,
     FACE_NOT_FOUND_ERROR,
@@ -202,6 +203,7 @@ const SettingsModal = ({
     onUpdatePhoto,
     onRemovePhoto,
     onClearPhotos,
+    auth,
     onClose,
 }) => {
     const fileInputRef = useRef(null);
@@ -1752,6 +1754,9 @@ const SettingsModal = ({
                             </div>
                         )}
                     </section>
+
+                    {/* 접근 잠금 · 허용 계정 — 카카오 로그인 + 허용 이메일 목록 (잠금 스위치는 Vercel 환경변수) */}
+                    <AuthAccessPanel auth={auth} />
                 </div>
 
                 <div className="px-4 py-3 border-t border-slate-100 shrink-0">
