@@ -28,7 +28,7 @@ const Section = ({ title, children }) => (
 const TermsBody = () => (
     <>
         <Section title="1. 서비스 개요">
-            전수노트(https://hanjayee.vercel.app)는 가곡전수소 · 한자이의 전수교육 일정·사진·참석자를 기록하고,
+            전수노트(https://jeonsunote.vercel.app)는 가곡전수소 · 한자이의 전수교육 일정·사진·참석자를 기록하고,
             실적보고서·전수교육 계획서·사진 통합·명단 문서를 한글(.hwpx)·PDF·Word(.docx)로 만들기 위한 기록 도구입니다.
         </Section>
         <Section title="2. 이용">
