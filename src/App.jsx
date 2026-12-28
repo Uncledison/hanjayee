@@ -280,7 +280,7 @@ function App() {
       try {
         const order = heritageOrderRef.current;
         heritageOrderRef.current += 1;
-        const photo = await createHeritagePhoto(file, order);
+        const photo = await createHeritagePhoto(file, order, { roleLists });
         setHeritagePhotos((prev) => sortHeritagePhotos([...prev, photo]));
       } catch (err) {
         console.error('전승사진 처리 실패:', file && file.name, err);
@@ -289,7 +289,7 @@ function App() {
         setHeritageProcessing((n) => Math.max(0, n - 1));
       }
     }
-  }, []);
+  }, [roleLists]);
 
   const handleUpdateHeritagePhoto = useCallback((id, patch) => {
     setHeritagePhotos((prev) =>
@@ -638,6 +638,8 @@ function App() {
               onChangeSignature={handleSignatureChange}
               onUpdateHeritagePhoto={handleUpdateHeritagePhoto}
               onReplaceHeritagePhoto={handleReplaceHeritagePhoto}
+              onAddHeritagePhotos={handleAddHeritagePhotos}
+              heritageProcessing={heritageProcessing}
               onOpenSettings={openSettingsSection}
               onEditLecture={handlePreviewEditLecture}
               suspended={isSettingsOpen}

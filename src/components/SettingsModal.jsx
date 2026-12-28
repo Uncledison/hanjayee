@@ -54,7 +54,8 @@ import {
     setRoleTransition,
     sortKorean,
 } from '../utils/studentRoles';
-import { NO_EXIF_BADGE, monthLabelOf } from '../utils/heritagePhotos';
+import { asTypedFile, dragHasFiles, isHeritageImageFile, monthLabelOf } from '../utils/heritagePhotos';
+import { buildAutoCaptionForName, dateSourceBadgeText } from '../utils/heritagePhotoIntake';
 import PhotoCropModal from './PhotoCropModal';
 import RosterVaultPanel from './RosterVaultPanel';
 import AuthAccessPanel from './AuthAccessPanel';
@@ -72,53 +73,6 @@ import {
     matchFaceDescriptor,
     removeFaceProfile,
 } from '../utils/faceTools';
-
-// 끌어다 놓은 파일이 전승사진으로 받을 이미지인지 (파일 선택 input 과 같은 기준)
-// OS 에 따라 type 이 비어 있을 수 있어 확장자도 함께 본다.
-const isHeritageImage = (file) =>
-    /^image\//i.test((file && file.type) || '') ||
-    /\.(jpe?g|png|webp|heic|heif|bmp|gif)$/i.test((file && file.name) || '');
-
-const dragHasFiles = (e) => {
-    const types = e.dataTransfer && e.dataTransfer.types;
-    if (!types) return false;
-    return Array.from(types).includes('Files');
-};
-
-// OS 가 type 을 비워 보낸 이미지 파일은 확장자로 MIME 을 채워 압축 단계까지 이어지게 한다
-const mimeFromName = (name) => {
-    const ext = /\.([a-z0-9]+)$/i.exec(name || '');
-    switch ((ext && ext[1].toLowerCase()) || '') {
-        case 'jpg':
-        case 'jpeg':
-            return 'image/jpeg';
-        case 'png':
-            return 'image/png';
-        case 'webp':
-            return 'image/webp';
-        case 'heic':
-            return 'image/heic';
-        case 'heif':
-            return 'image/heif';
-        case 'bmp':
-            return 'image/bmp';
-        case 'gif':
-            return 'image/gif';
-        default:
-            return '';
-    }
-};
-
-const asTypedFile = (file) => {
-    if (!file || file.type) return file;
-    const type = mimeFromName(file.name);
-    if (!type) return file;
-    try {
-        return new File([file], file.name, { type, lastModified: file.lastModified || Date.now() });
-    } catch {
-        return file;
-    }
-};
 
 // 주소 검색 — 카카오(다음) 우편번호 서비스. API 키 없이 공식 스크립트를 「주소 검색」을 누를 때만
 // 한 번 내려받는다(lazy load). 모바일 PWA·인앱 브라우저에서 팝업이 막히지 않도록 open() 대신
@@ -747,7 +701,7 @@ const SettingsModal = ({
         setIsDragging(false);
         const dropped = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
         if (dropped.length === 0) return;
-        const images = dropped.filter(isHeritageImage).map(asTypedFile);
+        const images = dropped.filter(isHeritageImageFile).map(asTypedFile);
         const skipped = dropped.length - images.length;
         if (images.length > 0) onAddFiles(images);
         if (skipped > 0 && images.length > 0) {
@@ -1811,7 +1765,17 @@ const SettingsModal = ({
                                                             data-heritage-date
                                                             value={photo.date}
                                                             onChange={(e) => {
-                                                                if (e.target.value) onUpdatePhoto(photo.id, { date: e.target.value });
+                                                                if (!e.target.value) return;
+                                                                const patch = { date: e.target.value };
+                                                                // 이름으로 자동 채운 캡션이면 날짜가 바뀔 때 그 날짜의 역할로 다시 채운다
+                                                                if (photo.captionSuggested && photo.detectedName) {
+                                                                    patch.caption = buildAutoCaptionForName(
+                                                                        photo.detectedName,
+                                                                        e.target.value,
+                                                                        roleLists
+                                                                    );
+                                                                }
+                                                                onUpdatePhoto(photo.id, patch);
                                                             }}
                                                             className="block w-full text-[11px] font-semibold text-slate-600 !py-1 !px-2"
                                                         />
@@ -1845,7 +1809,7 @@ const SettingsModal = ({
                                                                         data-no-exif-badge
                                                                         className="inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 border border-amber-100"
                                                                     >
-                                                                        {NO_EXIF_BADGE}
+                                                                        {dateSourceBadgeText(photo.dateSource)}
                                                                     </span>
                                                                 )}
                                                             </div>
