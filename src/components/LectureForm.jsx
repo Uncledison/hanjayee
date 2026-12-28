@@ -90,7 +90,7 @@ const buildInitialForm = (existingLecture, selectedDate) => {
         const customCat = !CATEGORIES.includes(category);
         return {
             date: existingLecture.date || selectedDate,
-            startTime: existingLecture.startTime || '09:00',
+            startTime: existingLecture.startTime || '10:00',
             endTime: existingLecture.endTime || '11:00',
             location: customLoc ? location : DEFAULT_LOCATION,
             locationCustom: customLoc ? location : '',
@@ -103,7 +103,7 @@ const buildInitialForm = (existingLecture, selectedDate) => {
     }
     return {
         date: selectedDate,
-        startTime: '09:00',
+        startTime: '10:00',
         endTime: '11:00',
         location: DEFAULT_LOCATION,
         locationCustom: '',

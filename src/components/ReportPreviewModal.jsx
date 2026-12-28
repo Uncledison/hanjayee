@@ -37,11 +37,17 @@ import { emptyRoster, normalizeRoster } from '../utils/rosterStorage';
 import { INSTRUCTORS, getRoleGroupsForDate, isInstructor } from '../utils/studentRoles';
 import {
     attendeeListOf,
-    formatDotDate,
     formatKoreanDate,
     formatSpacedName,
     lecturePhotoCaption,
 } from '../utils/reportHelpers';
+import {
+    buildPhotoSheetEntries,
+    DEFAULT_SKIP_EMPTY_PHOTOS,
+    emptyPhotoCaption,
+    EMPTY_PHOTO_LABEL,
+    formatPhotoSheetDate,
+} from '../utils/photoSheetEntries';
 import { resolveSignatureSrc } from '../utils/signatureProcessor';
 import { compressImage } from '../utils/imageCompress';
 import { HERITAGE_PHOTO_MAX_SIZE } from '../utils/heritagePhotos';
@@ -923,65 +929,25 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
 
 // ───────────────────── 사진 통합 페이지 ─────────────────────
 
-const buildPhotoEntries = (
-    lectures,
-    getPhotosForLecture,
-    heritagePhotos,
-    roleLists,
-    { includeEmpty = false } = {}
-) => {
-    const entries = [];
-    const sorted = [...(lectures || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
-    sorted.forEach((lecture) => {
-        const photos = getPhotosForLecture(lecture.id);
-        if (photos.length === 0) {
-            // 문서 작성(화면)에서만 — 사진이 없는 일정 자리에 「빈 사진 칸」을 띄워 바로 올릴 수 있게 한다.
-            // (인쇄·PDF·한글 출력에는 나오지 않는다 — printPortal 은 includeEmpty 없이 그린다)
-            if (includeEmpty) {
-                entries.push({
-                    key: `e-${lecture.id}`,
-                    kind: 'empty',
-                    lecture,
-                    date: lecture.date,
-                    url: '',
-                    caption: '',
-                });
-            }
-            return;
-        }
-        photos.forEach((photo) => {
-            entries.push({
-                key: `l-${photo.id}`,
-                kind: 'lecture',
-                lecture,
-                photo,
-                date: lecture.date,
-                url: photo.photo_url,
-                caption: lecturePhotoCaption(lecture, photo, roleLists),
-            });
-        });
-    });
-    const heritageSorted = [...(heritagePhotos || [])].sort(
-        (a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.order ?? 0) - (b.order ?? 0)
-    );
-    heritageSorted.forEach((photo) => {
-        entries.push({
-            key: `h-${photo.id}`,
-            kind: 'heritage',
-            heritage: photo,
-            date: photo.date,
-            url: photo.previewUrl,
-            caption: String(photo.caption || '').trim() || '사진',
-        });
-    });
-    entries.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-    // 날짜가 바뀌는 첫 사진에 날짜 머리글을 단다
-    let prevDate = '';
-    entries.forEach((entry) => {
-        entry.showDate = entry.date !== prevDate;
-        prevDate = entry.date;
-    });
-    return entries;
+// 공용 슬롯 목록(photoSheetEntries)을 화면용으로 — 사진 주소와 캡션을 붙인다.
+// 한글(.hwpx)·인쇄와 같은 슬롯·같은 순서·같은 날짜 머리글을 쓴다.
+const toPreviewPhotoEntry = (entry, roleLists) => {
+    if (entry.kind === 'lecture') {
+        return {
+            ...entry,
+            url: entry.photo.photo_url,
+            caption: lecturePhotoCaption(entry.lecture, entry.photo, roleLists),
+        };
+    }
+    if (entry.kind === 'heritage') {
+        return {
+            ...entry,
+            url: entry.heritage.previewUrl,
+            caption: String(entry.heritage.caption || '').trim() || '사진',
+        };
+    }
+    // 사진 없는 강습 빈칸 (건너뛰기 OFF 일 때만)
+    return { ...entry, url: '', caption: emptyPhotoCaption(entry.lecture) };
 };
 
 // 사진 칸 위 「교체」 버튼 — 사진을 고르면 기존 사진 자리를 바로 새 사진으로 바꾼다
@@ -1143,9 +1109,11 @@ const PhotosPages = ({ entries, editable = false, editor = null }) => {
                             style={{ marginBottom: 16 }}
                             data-photo-entry={entry.key}
                             data-photo-kind={entry.kind || 'lecture'}
+                            data-photo-date={entry.dateKey || entry.date || ''}
                         >
                             {entry.showDate && (
                                 <div
+                                    data-photo-date-header={entry.dateKey || entry.date || ''}
                                     style={{
                                         fontSize: 15,
                                         fontWeight: 700,
@@ -1154,11 +1122,12 @@ const PhotosPages = ({ entries, editable = false, editor = null }) => {
                                         marginBottom: 8,
                                     }}
                                 >
-                                    {formatDotDate(entry.date)}
+                                    {formatPhotoSheetDate(entry.dateKey || entry.date)}
                                 </div>
                             )}
                             {entry.kind === 'empty' ? (
                                 <div
+                                    data-empty-photo-placeholder={entry.lecture.id}
                                     style={{
                                         height: 363,
                                         display: 'flex',
@@ -1169,7 +1138,13 @@ const PhotosPages = ({ entries, editable = false, editor = null }) => {
                                         borderRadius: 6,
                                     }}
                                 >
-                                    <EmptyPhotoSlot entry={entry} editor={editor} />
+                                    {editable && editor ? (
+                                        <EmptyPhotoSlot entry={entry} editor={editor} />
+                                    ) : (
+                                        <span style={{ fontSize: 13, fontWeight: 700, color: '#5C6F82' }}>
+                                            {EMPTY_PHOTO_LABEL}
+                                        </span>
+                                    )}
                                 </div>
                             ) : (
                                 <div
@@ -1205,11 +1180,7 @@ const PhotosPages = ({ entries, editable = false, editor = null }) => {
                             )}
                             {entry.kind === 'empty' ? (
                                 <div style={{ textAlign: 'center', fontSize: 11.5, marginTop: 8, color: '#5C6F82' }}>
-                                    사진 없는 일정 ·{' '}
-                                    {[entry.lecture.location, String(entry.lecture.content || '').split('\n')[0].trim()]
-                                        .filter(Boolean)
-                                        .join(' · ')}{' '}
-                                    — 올리기 전에는 인쇄·한글에 나오지 않아요
+                                    {entry.caption}
                                 </div>
                             ) : editable && editor && entry.kind === 'heritage' ? (
                                 <div
@@ -1439,6 +1410,8 @@ const ReportPreviewModal = ({
         photosAvailable = true,
     } = useLecture();
     const [tab, setTab] = useState('report');
+    // 사진 통합 — 「사진 없는 강습 건너뛰기」 옵션 (기본 ON)
+    const [skipEmptyPhotos, setSkipEmptyPhotos] = useState(DEFAULT_SKIP_EMPTY_PHOTOS);
     const [moreOpen, setMoreOpen] = useState(false);
     const [exporting, setExporting] = useState(null);
     const [checkPhase, setCheckPhase] = useState('checking'); // 'checking' | 'done'
@@ -1502,14 +1475,14 @@ const ReportPreviewModal = ({
     const normalizedRoster = useMemo(() => normalizeRoster(roster), [roster]);
 
     const photoEntries = useMemo(
-        () => buildPhotoEntries(lectures, getPhotosForLecture, heritagePhotos, roleLists, { includeEmpty: true }),
-        [lectures, getPhotosForLecture, heritagePhotos, roleLists]
+        () =>
+            buildPhotoSheetEntries(lectures, getPhotosForLecture, heritagePhotos, { skipEmptyPhotos }).map(
+                (entry) => toPreviewPhotoEntry(entry, roleLists)
+            ),
+        [lectures, getPhotosForLecture, heritagePhotos, roleLists, skipEmptyPhotos]
     );
-    // 인쇄·PDF 포털은 빈 사진 칸 없이 «문서 내용만» 그대로 그린다
-    const printPhotoEntries = useMemo(
-        () => buildPhotoEntries(lectures, getPhotosForLecture, heritagePhotos, roleLists, { includeEmpty: false }),
-        [lectures, getPhotosForLecture, heritagePhotos, roleLists]
-    );
+    // 인쇄·PDF 포털도 같은 슬롯 목록을 그린다 — 건너뛰기 ON 이면 빈칸 없이, OFF 면 빈칸(「사진 없음」) 그대로
+    const printPhotoEntries = photoEntries;
 
     const missingPhotoLectures = useMemo(
         () => lectures.filter((l) => getPhotosForLecture(l.id).length === 0),
@@ -1559,7 +1532,12 @@ const ReportPreviewModal = ({
         }
         if (tab === 'photos') {
             runExport('photos', () =>
-                downloadPhotosHwpxFile(lectures, getPhotosForLecture, { heritagePhotos, roster, roleLists })
+                downloadPhotosHwpxFile(lectures, getPhotosForLecture, {
+                    heritagePhotos,
+                    roster,
+                    roleLists,
+                    skipEmptyPhotos,
+                })
             );
             return;
         }
@@ -1771,13 +1749,18 @@ const ReportPreviewModal = ({
 
     const realPhotoCount = photoEntries.filter((entry) => entry.kind !== 'empty').length;
     const emptySlotCount = photoEntries.length - realPhotoCount;
+    const skippedLectureCount = skipEmptyPhotos ? missingPhotoLectures.length : 0;
     const tabNote =
         tab === 'photos'
             ? photoEntries.length > 0
                 ? `사진 ${realPhotoCount}장${
                       emptySlotCount > 0 ? ` · 빈 사진 칸 ${emptySlotCount}개(바로 업로드)` : ''
-                  } · ${Math.ceil(photoEntries.length / 2)}쪽`
-                : ''
+                  }${skippedLectureCount > 0 ? ` · 사진 없는 강습 ${skippedLectureCount}건 건너뜀` : ''} · ${Math.ceil(
+                      photoEntries.length / 2
+                  )}쪽`
+                : skippedLectureCount > 0
+                  ? `사진 없는 강습 ${skippedLectureCount}건은 건너뛰었습니다 — 옵션을 끄면 빈 칸으로 출력됩니다`
+                  : ''
             : tab === 'report'
               ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 계획서의 [서명 수정]으로 서명 변경`
               : '';
@@ -1981,13 +1964,50 @@ const ReportPreviewModal = ({
                         </div>
                     </div>
 
+                    {/* 사진 통합 옵션 — 사진이 0장인 강습을 건너뛸지 (기본 ON) */}
+                    {tab === 'photos' && (
+                        <div
+                            data-skip-empty-photos-bar
+                            className="px-3 sm:px-6 py-2 border-b border-white/70 bg-white/40 shrink-0"
+                        >
+                            <label
+                                data-skip-empty-photos-toggle
+                                className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-xl border border-[#1E3552]/10 bg-white/70 px-3 py-2 cursor-pointer select-none hover:bg-white/90 transition-colors"
+                            >
+                                <input
+                                    type="checkbox"
+                                    data-skip-empty-photos
+                                    checked={skipEmptyPhotos}
+                                    onChange={(e) => setSkipEmptyPhotos(e.target.checked)}
+                                    className="h-4 w-4 shrink-0 rounded border-[#1E3552]/30 accent-[#1E3552]"
+                                />
+                                <span className="text-[12.5px] font-bold text-[#1C2B3A] whitespace-nowrap">
+                                    사진 없는 강습 건너뛰기
+                                </span>
+                                <span className="text-[11px] font-medium text-[#68798A]">
+                                    빈칸 없이 이어 붙이고 실제 사진 일자 표시
+                                </span>
+                                {missingPhotoLectures.length > 0 && (
+                                    <span
+                                        data-skip-empty-photos-count
+                                        className="ml-auto shrink-0 rounded-full bg-[#1E3552]/[0.06] border border-[#1E3552]/10 px-2 py-0.5 text-[10.5px] font-bold text-[#2E6768] whitespace-nowrap"
+                                    >
+                                        사진 없는 강습 {missingPhotoLectures.length}건
+                                    </span>
+                                )}
+                            </label>
+                        </div>
+                    )}
+
                     {/* 본문 — A4 페이지 */}
                     <div
                         ref={bodyScrollRef}
                         className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-2.5 sm:px-6 py-4 sm:py-5 bg-[#EEE9E1]/60"
                     >
                         {tabNote && (
-                            <p className="mb-3 text-center text-[11.5px] font-medium text-[#7A8B9B]">{tabNote}</p>
+                            <p data-tab-note className="mb-3 text-center text-[11.5px] font-medium text-[#7A8B9B]">
+                                {tabNote}
+                            </p>
                         )}
                         {rosterPrompt && (
                             <div
