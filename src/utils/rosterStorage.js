@@ -12,7 +12,8 @@
 
 export const ROSTER_STORAGE_KEY = 'hanjayee_roster_v1';
 export const DEFAULT_HERITAGE_TITLE = '가 곡';
-export const MEMBER_ROLES = ['보유자', '전승교육사', '전수장학생'];
+// 구성원 구분 — 보유자·전승교육사·전수장학생에 더해 이수자·전수자까지 (해가 바뀌며 전수장학생 → 전수자로 바뀌는 경우 등)
+export const MEMBER_ROLES = ['보유자', '전승교육사', '전수장학생', '이수자', '전수자'];
 export const CHANGE_TYPES = ['신규', '변경', '해지'];
 
 export const defaultTargetYear = () => new Date().getFullYear() + 1;

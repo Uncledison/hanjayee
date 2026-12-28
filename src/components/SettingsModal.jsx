@@ -154,6 +154,7 @@ const BANK_LIST_ID = 'hanjayee-bank-list';
 // 「미리보기」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
 const FOCUS_SELECTORS = {
     vault: '[data-vault-panel]',
+    roster: '[data-roster-section]',
     signature: '[data-signature-section]',
     submission: '[data-submission-date-section]',
     contact: '[data-contact-section]',
@@ -477,7 +478,8 @@ const SettingsModal = ({
         const selector = FOCUS_SELECTORS[section] || FOCUS_SELECTORS.vault;
         const panel = document.querySelector(selector);
         if (panel && typeof panel.scrollIntoView === 'function') {
-            panel.scrollIntoView({ block: 'center' });
+            // 명단 입력란은 길어서(구성원+변경) 가운데 정렬하면 머리글이 위로 가린다 → 맨 위부터 보이게
+            panel.scrollIntoView({ block: section === 'roster' ? 'start' : 'center' });
         }
     }, [focusSection, focusVault]);
 
@@ -992,21 +994,16 @@ const SettingsModal = ({
                             </div>
                         </div>
 
-                        {/* 구성원 */}
+                        {/* 구성원 — 구성원은 아래로 쌓이므로 「구성원 추가」 버튼은 목록 맨 아래에 둔다 */}
                         <div className="flex items-center justify-between mb-1.5">
                             <span className="text-xs font-bold text-slate-600">구성원</span>
-                            <button
-                                type="button"
-                                data-roster-add-member
-                                onClick={addMember}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg transition-colors"
-                            >
-                                <Plus size={12} strokeWidth={2.2} /> 구성원 추가
-                            </button>
+                            <span data-roster-members-count className="text-[11px] font-semibold text-slate-400">
+                                {roster.members.length}명
+                            </span>
                         </div>
                         {roster.members.length === 0 ? (
                             <p data-roster-members-empty className="text-[11px] text-slate-400 mb-2">
-                                아직 입력한 구성원이 없어요. ‘구성원 추가’를 눌러 이름을 넣어 주세요.
+                                아직 입력한 구성원이 없어요. 아래 ‘구성원 추가’를 눌러 이름을 넣어 주세요.
                             </p>
                         ) : (
                             <div className="space-y-2 mb-2" data-roster-members>
@@ -1121,18 +1118,21 @@ const SettingsModal = ({
                                 ))}
                             </div>
                         )}
+                        <button
+                            type="button"
+                            data-roster-add-member
+                            onClick={addMember}
+                            className="mb-1 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-700 py-2.5 transition-colors"
+                        >
+                            <Plus size={14} strokeWidth={2.2} /> 구성원 추가
+                        </button>
 
-                        {/* 변경 및 신규 */}
+                        {/* 변경 및 신규 — 추가 버튼은 목록 맨 아래 */}
                         <div className="flex items-center justify-between mb-1.5 mt-3">
                             <span className="text-xs font-bold text-slate-600">변경 및 신규</span>
-                            <button
-                                type="button"
-                                data-roster-add-change
-                                onClick={addChange}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1 rounded-lg transition-colors"
-                            >
-                                <Plus size={12} strokeWidth={2.2} /> 변경·신규 추가
-                            </button>
+                            <span data-roster-changes-count className="text-[11px] font-semibold text-slate-400">
+                                {roster.changes.length}건
+                            </span>
                         </div>
                         {roster.changes.length === 0 ? (
                             <p data-roster-changes-empty className="text-[11px] text-slate-400 mb-2">
@@ -1253,6 +1253,14 @@ const SettingsModal = ({
                                 ))}
                             </div>
                         )}
+                        <button
+                            type="button"
+                            data-roster-add-change
+                            onClick={addChange}
+                            className="mb-1 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-700 py-2.5 transition-colors"
+                        >
+                            <Plus size={14} strokeWidth={2.2} /> 변경·신규 추가
+                        </button>
 
                         {rosterError && (
                             <p
