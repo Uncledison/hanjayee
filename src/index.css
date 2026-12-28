@@ -370,6 +370,21 @@ select:focus-visible {
   animation: fadeIn 0.28s ease-out forwards;
 }
 
+/* 모바일 슬림 고정 바 — 위에서 살짝 내려온다 */
+@keyframes slimBarIn {
+  from {
+    opacity: 0;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-slim-bar-in {
+  animation: slimBarIn 0.2s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
 @keyframes slideUp {
   from {
     opacity: 0;
