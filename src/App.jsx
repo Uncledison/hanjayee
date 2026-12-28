@@ -632,6 +632,7 @@ function App() {
               reportSettings={reportSettings}
               heritagePhotos={heritagePhotos}
               roster={roster}
+              onChangeRoster={setRoster}
               roleLists={roleLists}
               vaultStatus={vault.status}
               customSignature={customSignature}

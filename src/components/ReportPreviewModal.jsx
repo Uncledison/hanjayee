@@ -22,6 +22,8 @@ import {
     RefreshCw,
     UserPlus,
     CalendarPlus,
+    Plus,
+    Trash2,
 } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import {
@@ -34,8 +36,8 @@ import {
 } from '../utils/hwpxGenerator';
 import { downloadWordFile } from '../utils/wordGenerator';
 import { resolvePlanSettings, resolveSubmissionDate, resolveOrganizationName } from '../utils/reportSettings';
-import { emptyRoster, normalizeRoster } from '../utils/rosterStorage';
-import { INSTRUCTORS, getRoleGroupsForDate, isInstructor } from '../utils/studentRoles';
+import { CHANGE_TYPES, MEMBER_ROLES, createChange, createMember, emptyRoster, normalizeRoster } from '../utils/rosterStorage';
+import { INSTRUCTORS, getRoleForDate, getRoleGroupsForDate, isInstructor } from '../utils/studentRoles';
 import {
     attendeeListOf,
     formatKoreanDate,
@@ -1826,6 +1828,247 @@ const RosterPages = ({ roster }) => {
     );
 };
 
+// ───────────────────── 명단·변경 탭 인라인 편집 ─────────────────────
+// 아바타 → 내 계정 설정까지 들어가지 않아도 「명단·변경」 탭 안에서 바로
+//   · 새 구성원 추가 (목록 맨 아래 「+ 구성원 추가」)
+//   · 기존 구성원의 구분 변경 (보유자 · 전승교육사 · 전수장학생 · 이수자 · 전수자)
+//   · 변경·신규 항목 추가 (목록 맨 아래 「+ 변경·신규 추가」)
+// 를 하고, 바꾼 내용은 onChangeRoster → App 상태(금고 자동 암호화 저장 · 이 기기 저장)로 즉시 반영되어
+// 미리보기 · 인쇄(PDF) · .hwpx 가 바로 갱신된다.
+// 시행일별 역할 이력(PR #15)이 있으면 그 해 1월 1일 기준 역할을 한 번에 적용하는 제안 칩을 보여 준다.
+const RosterInlineEditor = ({ roster, roleLists, targetYear, onChangeRoster, onOpenSettings }) => {
+    const [open, setOpen] = useState(true);
+    const [lastAddedId, setLastAddedId] = useState(null);
+    if (!onChangeRoster) return null;
+    const members = Array.isArray(roster.members) ? roster.members : [];
+    const changes = Array.isArray(roster.changes) ? roster.changes : [];
+    const patch = (p) => onChangeRoster({ ...roster, ...p });
+    const updateMember = (id, p) => patch({ members: members.map((m) => (m.id === id ? { ...m, ...p } : m)) });
+    const removeMember = (id) => patch({ members: members.filter((m) => m.id !== id) });
+    const addMember = () => {
+        const member = createMember();
+        setLastAddedId(member.id);
+        setOpen(true);
+        patch({ members: [...members, member] });
+    };
+    const updateChange = (id, p) => patch({ changes: changes.map((c) => (c.id === id ? { ...c, ...p } : c)) });
+    const removeChange = (id) => patch({ changes: changes.filter((c) => c.id !== id) });
+    const addChange = () => {
+        const change = createChange();
+        setLastAddedId(change.id);
+        setOpen(true);
+        patch({ changes: [...changes, change] });
+    };
+    const suggestedRoleOf = (member) => {
+        const name = String(member.name || '').trim();
+        if (!name) return '';
+        const role = getRoleForDate(name, `${targetYear}-01-01`, roleLists);
+        return role && MEMBER_ROLES.includes(role) && role !== member.role ? role : '';
+    };
+
+    return (
+        <section
+            data-roster-inline-editor
+            className="rounded-2xl border border-[#1E3552]/10 bg-white/85 backdrop-blur-sm shadow-glass overflow-hidden"
+        >
+            <div className="flex items-center gap-2 px-3 py-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
+                    <UserPlus size={15} />
+                </span>
+                <div className="min-w-0 flex-1">
+                    <h3 className="text-[13px] font-bold text-[#1C2B3A] leading-tight">명단 편집</h3>
+                    <p className="text-[11px] font-medium text-[#68798A] truncate">
+                        구성원 {members.length}명 · 변경·신규 {changes.length}건
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    data-roster-inline-toggle
+                    aria-expanded={open}
+                    onClick={() => setOpen((v) => !v)}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-bold text-[#1E3552] bg-[#1E3552]/[0.06] hover:bg-[#1E3552]/[0.1] transition-colors"
+                >
+                    {open ? '접기' : '편집'}
+                    <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+            </div>
+            {open && (
+                <div className="border-t border-[#1E3552]/10 px-3 py-3 space-y-3">
+                    {/* 구성원 — 구성원은 아래로 쌓이므로 「+ 구성원 추가」는 목록 맨 아래 */}
+                    <div data-roster-inline-members-block>
+                        <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11.5px] font-bold text-[#3d5b5d]">구성원</span>
+                            <span className="text-[10.5px] font-semibold text-[#8393A2]">구분 · 성명</span>
+                        </div>
+                        {members.length === 0 ? (
+                            <p data-roster-inline-members-empty className="text-[11px] text-[#8393A2] mb-1.5">
+                                아직 구성원이 없어요. 아래 「구성원 추가」를 눌러 이름을 넣어 주세요.
+                            </p>
+                        ) : (
+                            <div className="space-y-1.5 max-h-[300px] overflow-y-auto custom-scrollbar pr-0.5" data-roster-inline-members>
+                                {members.map((member) => {
+                                    const suggested = suggestedRoleOf(member);
+                                    return (
+                                        <div
+                                            key={member.id}
+                                            data-roster-inline-member
+                                            data-member-id={member.id}
+                                            className="rounded-xl border border-[#1E3552]/10 bg-[#F8F4EE] p-1.5"
+                                        >
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <select
+                                                    aria-label="구분"
+                                                    data-roster-inline-role
+                                                    value={member.role}
+                                                    onChange={(e) =>
+                                                        updateMember(member.id, { role: e.target.value })
+                                                    }
+                                                    className="w-[6.6rem] shrink-0 text-[12px] font-semibold !py-1.5 !px-2"
+                                                >
+                                                    {MEMBER_ROLES.includes(member.role) ? null : (
+                                                        <option value={member.role}>{member.role}</option>
+                                                    )}
+                                                    {MEMBER_ROLES.map((role) => (
+                                                        <option key={role} value={role}>
+                                                            {role}
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <input
+                                                    type="text"
+                                                    aria-label="성명"
+                                                    data-roster-inline-name
+                                                    placeholder="성명"
+                                                    value={member.name}
+                                                    autoFocus={member.id === lastAddedId}
+                                                    onChange={(e) =>
+                                                        updateMember(member.id, { name: e.target.value })
+                                                    }
+                                                    className="flex-1 min-w-0 text-[12.5px] font-semibold text-[#1C2B3A] !py-1.5 !px-2"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    data-roster-inline-remove
+                                                    aria-label={`${member.name || '구성원'} 삭제`}
+                                                    onClick={() => removeMember(member.id)}
+                                                    className="p-1.5 rounded-lg text-[#8393A2] hover:text-[#A8362B] hover:bg-[#A8362B]/[0.08] transition-colors shrink-0"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
+                                            {suggested && (
+                                                <button
+                                                    type="button"
+                                                    data-roster-inline-role-suggest={suggested}
+                                                    onClick={() => updateMember(member.id, { role: suggested })}
+                                                    className="mt-1.5 inline-flex max-w-full items-center gap-1 rounded-full border border-[#2E6768]/25 bg-[#2E6768]/[0.07] px-2.5 py-1 text-[11px] font-bold text-[#2E6768] hover:bg-[#2E6768]/[0.13] transition-colors"
+                                                >
+                                                    {targetYear}년부터 {suggested} → 적용
+                                                </button>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            data-roster-inline-add-member
+                            onClick={addMember}
+                            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#2E6768]/40 bg-[#2E6768]/[0.05] hover:bg-[#2E6768]/[0.11] text-[12.5px] font-bold text-[#2E6768] py-2.5 transition-colors active:scale-[0.99]"
+                        >
+                            <Plus size={14} strokeWidth={2.4} /> 구성원 추가
+                        </button>
+                    </div>
+
+                    {/* 변경 및 신규 — 추가 버튼은 목록 맨 아래 */}
+                    <div data-roster-inline-changes-block>
+                        <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11.5px] font-bold text-[#3d5b5d]">변경 및 신규</span>
+                            <span className="text-[10.5px] font-semibold text-[#8393A2]">구분 · 성명</span>
+                        </div>
+                        {changes.length === 0 ? (
+                            <p data-roster-inline-changes-empty className="text-[11px] text-[#8393A2] mb-1.5">
+                                신규·변경된 전수장학생이 있으면 추가하세요. 명단과 다른 쪽(다음 페이지)에 인쇄됩니다.
+                            </p>
+                        ) : (
+                            <div className="space-y-1.5" data-roster-inline-changes>
+                                {changes.map((change) => (
+                                    <div
+                                        key={change.id}
+                                        data-roster-inline-change
+                                        data-change-id={change.id}
+                                        className="flex items-center gap-1.5 min-w-0 rounded-xl border border-[#1E3552]/10 bg-[#F8F4EE] p-1.5"
+                                    >
+                                        <select
+                                            aria-label="변경 구분"
+                                            data-roster-inline-change-type
+                                            value={change.changeType}
+                                            onChange={(e) =>
+                                                updateChange(change.id, { changeType: e.target.value })
+                                            }
+                                            className="w-[5.2rem] shrink-0 text-[12px] font-semibold !py-1.5 !px-2"
+                                        >
+                                            {CHANGE_TYPES.includes(change.changeType) ? null : (
+                                                <option value={change.changeType}>{change.changeType}</option>
+                                            )}
+                                            {CHANGE_TYPES.map((type) => (
+                                                <option key={type} value={type}>
+                                                    {type}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <input
+                                            type="text"
+                                            aria-label="성명"
+                                            data-roster-inline-change-name
+                                            placeholder="성명"
+                                            value={change.name}
+                                            autoFocus={change.id === lastAddedId}
+                                            onChange={(e) => updateChange(change.id, { name: e.target.value })}
+                                            className="flex-1 min-w-0 text-[12.5px] font-semibold text-[#1C2B3A] !py-1.5 !px-2"
+                                        />
+                                        <button
+                                            type="button"
+                                            data-roster-inline-change-remove
+                                            aria-label={`${change.name || '변경 항목'} 삭제`}
+                                            onClick={() => removeChange(change.id)}
+                                            className="p-1.5 rounded-lg text-[#8393A2] hover:text-[#A8362B] hover:bg-[#A8362B]/[0.08] transition-colors shrink-0"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            data-roster-inline-add-change
+                            onClick={addChange}
+                            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#A8362B]/35 bg-[#A8362B]/[0.05] hover:bg-[#A8362B]/[0.11] text-[12.5px] font-bold text-[#A8362B] py-2.5 transition-colors active:scale-[0.99]"
+                        >
+                            <Plus size={14} strokeWidth={2.4} /> 변경·신규 추가
+                        </button>
+                    </div>
+
+                    <p className="text-[10.5px] leading-relaxed text-[#8393A2]">
+                        주민번호·주소·계좌 등 자세한 항목은{' '}
+                        <button
+                            type="button"
+                            data-roster-inline-open-settings
+                            onClick={() => onOpenSettings && onOpenSettings('roster')}
+                            className="font-bold text-[#1E3552] underline underline-offset-2 hover:text-[#A8362B]"
+                        >
+                            설정의 명단 입력란
+                        </button>
+                        에서 고칠 수 있어요. 바꾼 내용은 자동으로 저장됩니다.
+                    </p>
+                </div>
+            )}
+        </section>
+    );
+};
+
 // ───────────────────── 미리보기 모달 ─────────────────────
 
 const CheckChip = ({ tone = 'ok', icon, children, onClick, title, ...rest }) => {
@@ -1857,6 +2100,7 @@ const ReportPreviewModal = ({
     reportSettings,
     heritagePhotos = [],
     roster,
+    onChangeRoster,
     roleLists,
     vaultStatus = 'none',
     customSignature = '',
@@ -1948,6 +2192,19 @@ const ReportPreviewModal = ({
     }, [model.monthGroups]);
 
     const normalizedRoster = useMemo(() => normalizeRoster(roster), [roster]);
+    // 탭 인라인 편집은 입력 중 공백이 잘리지 않도록 정리 전 원본(roster)을 그대로 쓰고,
+    // 미리보기·인쇄·.hwpx 는 종전처럼 normalizedRoster 를 쓴다.
+    const editorRoster = useMemo(() => {
+        if (roster && Array.isArray(roster.members) && Array.isArray(roster.changes)) {
+            return {
+                targetYear: roster.targetYear ?? normalizedRoster.targetYear,
+                heritageTitle: roster.heritageTitle ?? normalizedRoster.heritageTitle,
+                members: roster.members,
+                changes: roster.changes,
+            };
+        }
+        return normalizedRoster;
+    }, [roster, normalizedRoster]);
 
     const photoEntries = useMemo(
         () =>
@@ -2306,7 +2563,11 @@ const ReportPreviewModal = ({
                   : ''
             : tab === 'report'
               ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 계획서의 [서명 수정]으로 서명 변경`
-              : '';
+              : tab === 'roster' && !rosterLocked
+                ? `구성원 ${normalizedRoster.members.length}명 · 변경·신규 ${
+                      normalizedRoster.changes.filter((c) => CHANGE_ROWS_OF(c).length > 0).length
+                  }건 — 위 편집 칸에서 바로 추가·변경하면 미리보기·인쇄·한글이 함께 바뀝니다`
+                : '';
 
     return (
         <>
@@ -2603,6 +2864,17 @@ const ReportPreviewModal = ({
                                         닫기
                                     </button>
                                 </div>
+                            </div>
+                        )}
+                        {tab === 'roster' && !rosterLocked && onChangeRoster && (
+                            <div data-roster-inline-wrap className="mx-auto mb-4 w-full max-w-[794px]">
+                                <RosterInlineEditor
+                                    roster={editorRoster}
+                                    roleLists={roleLists}
+                                    targetYear={normalizedRoster.targetYear}
+                                    onChangeRoster={onChangeRoster}
+                                    onOpenSettings={onOpenSettings}
+                                />
                             </div>
                         )}
                         <div ref={pagesWrapRef} className="mx-auto w-full max-w-[794px]">

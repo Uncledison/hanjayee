@@ -1,8 +1,8 @@
 import { format, parseISO } from 'date-fns';
-import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from './reportSettings';
-import { INSTRUCTORS, formatRoleCaption } from './studentRoles';
-import { normalizeRoster } from './rosterStorage';
-import { dataUrlToBytes, loadCustomSignature } from './signatureProcessor';
+import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from './reportSettings.js';
+import { INSTRUCTORS, formatRoleCaption } from './studentRoles.js';
+import { normalizeRoster } from './rosterStorage.js';
+import { dataUrlToBytes, loadCustomSignature } from './signatureProcessor.js';
 import {
     buildPhotoSheetEntries,
     emptyPhotoCaption,
@@ -2884,12 +2884,15 @@ export const generateRosterHwpxDocument = (rosterInput) => {
         .map((change) => ({ change, rows: buildChangeRows(change) }))
         .filter((item) => item.rows.length > 0);
     if (changeItems.length > 0) {
-        bodyXml += buildParagraphXml(ids.nextPid(), { text: '' });
+        // 「변경 및 신규」 섹션은 명단표와 붙이지 않고 무조건 다음 쪽에서 시작한다.
+        //   → 섹션 제목 문단에 pageBreak="1"(문단 앞 쪽 나눔)을 건다. 사진 문서의 강제 쪽 나눔과 같은 속성.
+        //   제목 앞 빈 문단은 두지 않는다 — 다음 쪽 맨 위가 빈 줄로 시작하게 되기 때문.
         bodyXml += buildParagraphXml(ids.nextPid(), {
             paraPr: PARA_CENTER,
             charPr: 6,
             text: `${targetYear}년 전수장학생 변경 및 신규`,
             vertsize: 1200,
+            pageBreak: true,
         });
         bodyXml += buildParagraphXml(ids.nextPid(), { text: '' });
         changeItems.forEach(({ change, rows }, changeIndex) => {
