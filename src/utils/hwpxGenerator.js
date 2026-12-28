@@ -3,6 +3,12 @@ import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from '.
 import { INSTRUCTORS, formatRoleCaption } from './studentRoles';
 import { normalizeRoster } from './rosterStorage';
 import { dataUrlToBytes, loadCustomSignature } from './signatureProcessor';
+import {
+    buildPhotoSheetEntries,
+    emptyPhotoCaption,
+    EMPTY_PHOTO_LABEL,
+    groupPhotoEntriesByDate,
+} from './photoSheetEntries.js';
 
 // A4 용지(59528) 좌우 여백(8504*2) 제외 본문 폭 = 42520 HWPUNIT
 const COL_WIDTHS = [3500, 5400, 8200, 6400, 13820, 5200];
@@ -1098,8 +1104,17 @@ const buildPicXml = ({ picId, itemId, displayW, displayH, pixW, pixH, comment = 
 };
 
 // 사진 1장 — 가운데 정렬 문단(표 없음). pageBreak=true면 그 사진부터 새 쪽을 시작한다.
+// entry.empty(사진 없는 강습 건너뛰기 OFF)는 사진 자리에 「사진 없음」 안내 문구를 둔다.
 const buildPhotoParagraph = (alloc, entry, pageBreak = false) => {
     const breakAttr = pageBreak ? '1' : '0';
+    if (entry && entry.empty) {
+        return (
+            `<hp:p id="${alloc.nextPid()}" paraPrIDRef="${PHOTO_CAPTION_PARA}" styleIDRef="0" pageBreak="${breakAttr}" columnBreak="0" merged="0">` +
+                `<hp:run charPrIDRef="${PHOTO_CAPTION_CHARPR}"><hp:t>${escapeXml(EMPTY_PHOTO_LABEL)}</hp:t></hp:run>` +
+                buildLinesegXml({ vertsize: PHOTO_CAPTION_VERT, baseline: Math.round(PHOTO_CAPTION_VERT * 0.85), horzsize: TOTAL_WIDTH, spacing: PHOTO_CAPTION_SPACING }) +
+                '</hp:p>'
+        );
+    }
     if (entry && entry.ok) {
         const picXml = buildPicXml({
             picId: alloc.nextPic(),
@@ -1240,13 +1255,6 @@ const loadHeritageAsset = async (blob) => {
         pixH = 900;
     }
     return { bytes, pixW, pixH };
-};
-
-const normalizeHeritageDate = (value) => {
-    const s = String(value || '').trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-    const parsed = new Date(s);
-    return Number.isNaN(parsed.getTime()) ? format(new Date(), 'yyyy-MM-dd') : format(parsed, 'yyyy-MM-dd');
 };
 
 // 쪽 번호 꼬리말 — 1·2·3부 모든 쪽 아래 가운데에 자동 쪽 번호(1, 2, 3…).
@@ -2529,46 +2537,26 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
 // ② 전수·공연사진 통합 보고서 — 모든 사진을 날짜 오름차순(1월→12월) 한 줄로
 // ===========================================================================
 
-const lectureDateKeyOf = (value) => normalizeHeritageDate(value);
-
 export const generatePhotosHwpxDocument = async (lectures, photosByLecture = {}, options = {}) => {
     const getPhotos =
         typeof photosByLecture === 'function'
             ? photosByLecture
             : (id) => (photosByLecture && (photosByLecture[String(id)] ?? photosByLecture[id])) || [];
 
-    const sortedLectures = [...(lectures || [])].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const entries = [];
-    let seq = 0;
-    sortedLectures.forEach((lecture) => {
-        (getPhotos(lecture.id) || []).forEach((photo) => {
-            entries.push({
-                kind: 'lecture',
-                seq: seq++,
-                dateKey: lectureDateKeyOf(lecture.date),
-                lecture,
-                photo,
-            });
-        });
+    // 슬롯 목록 — 화면 미리보기·인쇄와 같은 공용 규칙(photoSheetEntries)을 쓴다.
+    //   options.skipEmptyPhotos 기본 ON: 사진 0장 강습은 건너뛰어 빈칸 없이 이어 붙인다.
+    //   options.skipEmptyPhotos === false: 사진 0장 강습도 「사진 없음」 빈칸으로 남긴다.
+    const entries = buildPhotoSheetEntries(lectures, getPhotos, options.heritagePhotos || [], {
+        skipEmptyPhotos: options.skipEmptyPhotos,
     });
-
-    const heritagePhotos = Array.isArray(options.heritagePhotos) ? [...options.heritagePhotos] : [];
-    heritagePhotos
-        .sort(
-            (a, b) =>
-                normalizeHeritageDate(a.date).localeCompare(normalizeHeritageDate(b.date)) ||
-                (a.order ?? 0) - (b.order ?? 0)
-        )
-        .forEach((photo) => {
-            entries.push({ kind: 'heritage', seq: seq++, dateKey: normalizeHeritageDate(photo.date), heritage: photo });
-        });
 
     if (entries.length === 0) return null;
 
-    entries.sort((a, b) => a.dateKey.localeCompare(b.dateKey) || a.seq - b.seq);
-
     const prepared = await Promise.all(
         entries.map(async (entry) => {
+            if (entry.kind === 'empty') {
+                return { ...entry, ok: false, empty: true, caption: emptyPhotoCaption(entry.lecture) };
+            }
             const caption =
                 entry.kind === 'lecture'
                     ? buildLecturePhotoCaption(entry.lecture, entry.photo, options.roleLists)
@@ -2617,16 +2605,10 @@ export const generatePhotosHwpxDocument = async (lectures, photosByLecture = {},
         );
     });
 
-    const dateGroups = [];
-    const dateIndex = new Map();
-    prepared.forEach((entry) => {
-        const key = entry.dateKey;
-        if (!dateIndex.has(key)) {
-            dateIndex.set(key, dateGroups.length);
-            dateGroups.push({ date: format(parseISO(key), 'yyyy. M. d.'), entries: [] });
-        }
-        dateGroups[dateIndex.get(key)].entries.push(entry);
-    });
+    const dateGroups = groupPhotoEntriesByDate(prepared).map((group) => ({
+        date: group.dateLabel,
+        entries: group.entries,
+    }));
 
     const year = Number.isFinite(Number(options.year)) && Number(options.year) > 0
         ? Math.trunc(Number(options.year))
@@ -2645,11 +2627,20 @@ export const generatePhotosHwpxDocument = async (lectures, photosByLecture = {},
         '</hs:sec>';
 
     const okCount = prepared.filter((entry) => entry.ok).length;
+    const realCount = prepared.filter((entry) => !entry.empty).length;
+    const emptyCount = prepared.length - realCount;
     const previewText =
         `${title}\r\n` +
-        dateGroups.map((group) => `${group.date}: ${group.entries.length}장`).join('\r\n') +
+        dateGroups
+            .map((group) => {
+                const groupEmpty = group.entries.filter((entry) => entry.empty).length;
+                const groupReal = group.entries.length - groupEmpty;
+                return `${group.date}: ${groupReal}장${groupEmpty > 0 ? ` · ${EMPTY_PHOTO_LABEL} ${groupEmpty}칸` : ''}`;
+            })
+            .join('\r\n') +
         `\r\n` +
-        (okCount === prepared.length ? `총 ${prepared.length}장` : `총 ${prepared.length}장 중 ${okCount}장 포함`) +
+        (okCount === realCount ? `총 ${realCount}장` : `총 ${realCount}장 중 ${okCount}장 포함`) +
+        (emptyCount > 0 ? ` · ${EMPTY_PHOTO_LABEL} ${emptyCount}칸` : '') +
         '\r\n';
 
     return assembleHwpxBlob({ title, sectionXml, binDataEntries, photoManifestItems, previewText });
