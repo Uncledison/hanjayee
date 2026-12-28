@@ -21,6 +21,7 @@ import {
     Camera,
     RefreshCw,
     UserPlus,
+    CalendarPlus,
 } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import {
@@ -50,7 +51,18 @@ import {
 } from '../utils/photoSheetEntries';
 import { resolveSignatureSrc } from '../utils/signatureProcessor';
 import { compressImage } from '../utils/imageCompress';
-import { HERITAGE_PHOTO_MAX_SIZE } from '../utils/heritagePhotos';
+import {
+    HERITAGE_PHOTO_MAX_SIZE,
+    asTypedFile,
+    dragHasFiles,
+    isHeritageImageFile,
+} from '../utils/heritagePhotos';
+import {
+    buildAutoCaptionForName,
+    buildCalendarProposal,
+    dateSourceLabel,
+    isCalendarDateMissing,
+} from '../utils/heritagePhotoIntake';
 import SignatureSettingsSection from './SignatureSettingsSection';
 
 // A4(210×297mm)을 96dpi CSS 픽셀로 — 794×1123px. 인쇄에서도 같은 px 이 그대로 A4 가 된다.
@@ -1066,6 +1078,461 @@ const EmptyPhotoSlot = ({ entry, editor }) => {
     );
 };
 
+// ───────────────────── 전승사진 바로 추가 · 날짜/이름 자동 인식 · 캘린더 역추가 ─────────────────────
+
+// 사진 통합 탭 상단 슬림 존 — 전승사진을 여기로 끌어다 놓거나 「사진 선택」으로 한 번에 여러 장 고른다.
+// 추가된 사진은 설정의 전승사진과 같은 목록(heritagePhotos)에 들어가 미리보기·PDF·.hwpx 에 바로 실린다.
+const HeritageQuickAddBar = ({ count = 0, processing = 0, onAddFiles }) => {
+    const inputRef = useRef(null);
+    const depthRef = useRef(0);
+    const [dragging, setDragging] = useState(false);
+    const [notice, setNotice] = useState('');
+
+    const handleFiles = (files) => {
+        const images = files.filter(isHeritageImageFile).map(asTypedFile);
+        const skipped = files.length - images.length;
+        if (images.length > 0 && onAddFiles) onAddFiles(images);
+        if (skipped > 0) {
+            setNotice(
+                images.length > 0
+                    ? `사진 ${images.length}장을 추가했어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`
+                    : `이미지 파일만 추가할 수 있어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`
+            );
+        } else {
+            setNotice('');
+        }
+    };
+
+    const handleFileChange = (e) => {
+        const files = Array.from(e.target.files || []);
+        e.target.value = '';
+        if (files.length > 0) handleFiles(files);
+    };
+
+    const handleDragEnter = (e) => {
+        if (!dragHasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        depthRef.current += 1;
+        if (!dragging) setDragging(true);
+    };
+
+    const handleDragOver = (e) => {
+        if (!dragHasFiles(e)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        if (!dragging) setDragging(true);
+    };
+
+    const handleDragLeave = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        depthRef.current = Math.max(0, depthRef.current - 1);
+        if (depthRef.current === 0) setDragging(false);
+    };
+
+    const handleDrop = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        depthRef.current = 0;
+        setDragging(false);
+        const dropped = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        if (dropped.length === 0) return;
+        handleFiles(dropped);
+    };
+
+    return (
+        <div
+            data-heritage-quick-add-bar
+            className="px-3 sm:px-6 py-2 border-b border-white/70 bg-white/40 shrink-0"
+        >
+            <div
+                data-heritage-quick-dropzone
+                data-dragging={dragging ? 'true' : 'false'}
+                onDragEnter={handleDragEnter}
+                onDragOver={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`flex flex-wrap sm:flex-nowrap items-center gap-x-2 gap-y-1 rounded-xl border border-dashed px-2.5 sm:px-3 py-1.5 transition-colors ${
+                    dragging
+                        ? 'border-[#1E3552] bg-[#1E3552]/[0.08]'
+                        : 'border-[#1E3552]/25 bg-white/70 hover:bg-white/90'
+                }`}
+            >
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-[#1C2B3A] shrink-0">
+                    <ImagePlus size={14} className="text-[#1E3552]" />
+                    전승사진 추가
+                </span>
+                <span className="hidden sm:inline text-[11px] font-medium text-[#68798A] min-w-0 truncate">
+                    {dragging
+                        ? '여기에 사진을 놓으세요'
+                        : '여기로 끌어다 놓거나 — 촬영일·파일명·이름을 자동으로 읽어 채웁니다'}
+                </span>
+                <button
+                    type="button"
+                    data-heritage-quick-pick
+                    onClick={() => inputRef.current?.click()}
+                    className="shrink-0 rounded-lg bg-[#1E3552] hover:bg-[#16283E] px-2.5 py-1.5 text-[11.5px] font-bold text-white transition-colors active:scale-95"
+                >
+                    사진 선택
+                </button>
+                <input
+                    ref={inputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    data-heritage-quick-input
+                    className="hidden"
+                    onChange={handleFileChange}
+                />
+                <span className="ml-auto shrink-0 inline-flex items-center gap-1.5">
+                    {processing > 0 && (
+                        <span
+                            data-heritage-quick-processing
+                            className="text-[10.5px] font-bold text-[#2E6768] whitespace-nowrap"
+                        >
+                            불러오는 중… ({processing}장)
+                        </span>
+                    )}
+                    <span
+                        data-heritage-quick-count
+                        className="rounded-full bg-[#1E3552]/[0.06] border border-[#1E3552]/10 px-2 py-0.5 text-[10.5px] font-bold text-[#2E6768] whitespace-nowrap"
+                    >
+                        전승사진 {count}장
+                    </span>
+                </span>
+            </div>
+            {dragging && (
+                <p className="mt-1 text-[11px] font-semibold text-[#1E3552] sm:hidden">여기에 사진을 놓으세요</p>
+            )}
+            {notice && (
+                <p
+                    role="status"
+                    data-heritage-quick-notice
+                    className="mt-1.5 text-[11px] font-medium text-amber-700"
+                >
+                    {notice}
+                </p>
+            )}
+        </div>
+    );
+};
+
+// 전승사진 카드 목록 — 페이지 위(확대되지 않는 영역)에 두어 모바일에서도 날짜·캡션·캘린더 버튼을 누르기 쉽게 한다.
+//   · 날짜: 자동 추출값 + 출처 배지(EXIF / 파일명 / 수정일), 직접 수정 가능
+//   · 캡션: 「이름 역할」 자동 채움, 직접 수정 가능
+//   · 사진 날짜에 강습 일정이 없을 때만 「📅 캘린더에 추가」 버튼 (등록 후 「캘린더 등록됨」 배지)
+const HeritageInlineList = ({
+    photos = [],
+    lectures = [],
+    registeredIds,
+    onDateChange,
+    onCaptionChange,
+    onOpenCalendar,
+}) => {
+    if (photos.length === 0) return null;
+    return (
+        <div data-heritage-inline-list className="mx-auto mb-3 w-full max-w-[794px] space-y-1.5">
+            <p className="px-0.5 text-[11px] font-bold text-[#68798A] break-keep">
+                전승사진 {photos.length}장 · 날짜·캡션 확인 · 캘린더에 없으면 추가
+            </p>
+            {photos.map((photo) => {
+                const sourceLabel = dateSourceLabel(photo.dateSource);
+                const missingDate = isCalendarDateMissing(photo.date, lectures);
+                const registered = registeredIds && registeredIds.has(photo.id);
+                return (
+                    <div
+                        key={photo.id}
+                        data-heritage-inline-card={photo.id}
+                        data-heritage-date={photo.date || ''}
+                        className="rounded-xl border border-[#1E3552]/10 bg-white/90 px-2.5 py-2 shadow-[0_1px_4px_rgba(30,53,82,0.06)]"
+                    >
+                        <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
+                            <img
+                                src={photo.previewUrl}
+                                alt={photo.caption || '전승사진'}
+                                className="h-9 w-9 rounded-lg object-cover bg-[#f6f6f4] border border-[#1E3552]/10 shrink-0"
+                            />
+                            <div className="flex items-center gap-1 shrink-0">
+                                <input
+                                    type="date"
+                                    aria-label={`${photo.caption || '전승사진'} 촬영날짜`}
+                                    data-heritage-date-input={photo.id}
+                                    value={photo.date || ''}
+                                    onChange={(e) => onDateChange(photo, e.target.value)}
+                                    className="rounded-lg border border-[#1E3552]/15 bg-white px-1.5 py-1 text-[11.5px] font-semibold text-[#1C2B3A]"
+                                />
+                                {sourceLabel && (
+                                    <span
+                                        data-heritage-date-source={photo.id}
+                                        title="날짜를 읽은 곳"
+                                        className="inline-flex items-center rounded-md border border-[#1E3552]/10 bg-[#1E3552]/[0.05] px-1.5 py-0.5 text-[9.5px] font-bold text-[#2E6768] whitespace-nowrap"
+                                    >
+                                        {sourceLabel}
+                                    </span>
+                                )}
+                                {photo.detectedName && (
+                                    <span
+                                        data-heritage-name-badge={photo.id}
+                                        title={`파일명에서 ${photo.detectedName} 이름을 찾았어요`}
+                                        className="inline-flex items-center rounded-md border border-[#C9A45C]/40 bg-[#C9A45C]/10 px-1.5 py-0.5 text-[9.5px] font-bold text-[#7A5B1E] whitespace-nowrap"
+                                    >
+                                        이름 감지
+                                    </span>
+                                )}
+                            </div>
+                            <input
+                                type="text"
+                                aria-label="사진 캡션"
+                                data-heritage-caption-input={photo.id}
+                                value={photo.caption || ''}
+                                placeholder="사진 캡션"
+                                onChange={(e) => onCaptionChange(photo, e.target.value)}
+                                className="min-w-0 flex-1 basis-[150px] rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1 text-[11.5px] font-medium text-[#1C2B3A]"
+                            />
+                            {registered ? (
+                                <span
+                                    data-heritage-calendar-done={photo.id}
+                                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#2E6768]/10 border border-[#2E6768]/25 px-2 py-1 text-[10.5px] font-bold text-[#2E6768] whitespace-nowrap"
+                                >
+                                    <Check size={11} />
+                                    캘린더 등록됨
+                                </span>
+                            ) : missingDate ? (
+                                <button
+                                    type="button"
+                                    data-heritage-calendar-add={photo.id}
+                                    onClick={() => onOpenCalendar(photo)}
+                                    className="shrink-0 rounded-lg border border-[#1E3552]/20 bg-white px-2 py-1 text-[10.5px] font-bold text-[#1E3552] hover:bg-[#EEF2F7] transition-colors active:scale-95 whitespace-nowrap"
+                                >
+                                    📅 캘린더에 추가
+                                </button>
+                            ) : null}
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+};
+
+// 「📅 캘린더에 추가」 확인 창 — 사용자가 확인을 눌러야만 강습 일정을 만든다(자동 등록 금지).
+//   날짜 · 시간(10:00~11:00 기본) · 제목/내용 · 참석자를 확인·수정한 뒤 「추가」.
+const HeritageCalendarForm = ({ photo, roleLists, busy = false, error = '', onCancel, onConfirm }) => {
+    const proposal = useMemo(() => buildCalendarProposal({ photo, roleLists }), [photo, roleLists]);
+    const [date, setDate] = useState(proposal.date);
+    const [startTime, setStartTime] = useState(proposal.startTime);
+    const [endTime, setEndTime] = useState(proposal.endTime);
+    const [content, setContent] = useState(proposal.content);
+    const [selected, setSelected] = useState(
+        () => new Set([...proposal.attendees, ...(proposal.customAttendees || [])])
+    );
+    const [localError, setLocalError] = useState('');
+
+    const groups = useMemo(() => {
+        const lists = getRoleGroupsForDate(date, roleLists);
+        return [
+            { key: 'instructor', label: '강사', names: INSTRUCTORS.map((i) => i.name) },
+            { key: 'scholarship', label: '전수장학생', names: lists.scholarship },
+            { key: 'graduate', label: '이수자', names: lists.graduate },
+            { key: 'transfer', label: '전수자', names: lists.transfer },
+        ];
+    }, [date, roleLists]);
+    const fixedNames = useMemo(() => groups.flatMap((g) => g.names), [groups]);
+    const customNames = useMemo(
+        () => (proposal.customAttendees || []).filter((name) => !fixedNames.includes(name)),
+        [proposal.customAttendees, fixedNames]
+    );
+
+    const toggle = (name) =>
+        setSelected((prev) => {
+            const next = new Set(prev);
+            if (next.has(name)) next.delete(name);
+            else next.add(name);
+            return next;
+        });
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        if (busy) return;
+        if (!date) {
+            setLocalError('날짜를 확인해 주세요.');
+            return;
+        }
+        if (!startTime || !endTime) {
+            setLocalError('시작·종료 시간을 확인해 주세요.');
+            return;
+        }
+        if (!String(content).trim()) {
+            setLocalError('제목/내용을 입력해 주세요.');
+            return;
+        }
+        setLocalError('');
+        onConfirm({
+            date,
+            startTime,
+            endTime,
+            location: proposal.location,
+            category: proposal.category,
+            attendees: fixedNames.filter((name) => selected.has(name)),
+            customAttendees: customNames.filter((name) => selected.has(name)).join(', '),
+            content: String(content).trim(),
+        });
+    };
+
+    const chip = (name) => {
+        const on = selected.has(name);
+        return (
+            <button
+                key={name}
+                type="button"
+                data-calendar-attendee={name}
+                aria-pressed={on}
+                onClick={() => toggle(name)}
+                className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                    on
+                        ? 'bg-[#1E3552] border-[#1E3552] text-white shadow-sm'
+                        : 'bg-white border-[#1E3552]/15 text-[#5C6F82] hover:border-[#1E3552]/35 hover:text-[#1E3552]'
+                }`}
+            >
+                {on && <Check size={10} strokeWidth={2.6} />}
+                {name}
+            </button>
+        );
+    };
+
+    return (
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="캘린더에 추가 확인"
+            data-heritage-calendar-modal={photo.id}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[92%] overflow-y-auto custom-scrollbar rounded-t-3xl sm:rounded-3xl border border-white/85 bg-white/95 backdrop-blur-xl p-4 sm:p-5 shadow-2xl animate-fade-in"
+            style={{ fontFamily: "'Pretendard Variable', Pretendard, 'Apple SD Gothic Neo', sans-serif" }}
+        >
+            <div className="flex items-center justify-between gap-2 mb-3">
+                <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
+                        <CalendarPlus size={15} />
+                    </span>
+                    <div className="min-w-0">
+                        <h3 className="text-[15px] font-bold text-[#1C2B3A] leading-tight">
+                            📅 캘린더에 추가
+                        </h3>
+                        <p className="text-[11px] font-medium text-[#68798A] truncate">
+                            {formatPhotoSheetDate(photo.date)} · {photo.caption || '전승사진'}
+                        </p>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    data-calendar-close
+                    aria-label="캘린더에 추가 닫기"
+                    onClick={onCancel}
+                    disabled={busy}
+                    className="p-1.5 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0 disabled:opacity-50"
+                >
+                    <X size={18} />
+                </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-2.5 text-left">
+                <div className="flex items-center gap-2">
+                    <span className="w-10 shrink-0 text-[11px] font-bold text-[#68798A]">날짜</span>
+                    <input
+                        type="date"
+                        data-calendar-date
+                        aria-label="일정 날짜"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1.5 text-[12.5px] font-semibold text-[#1C2B3A]"
+                    />
+                </div>
+                <div className="flex items-center gap-2">
+                    <span className="w-10 shrink-0 text-[11px] font-bold text-[#68798A]">시간</span>
+                    <input
+                        type="time"
+                        data-calendar-start
+                        aria-label="시작 시간"
+                        value={startTime}
+                        onChange={(e) => setStartTime(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1.5 text-[12.5px] font-semibold text-[#1C2B3A]"
+                    />
+                    <span className="text-[12px] font-semibold text-[#68798A]">~</span>
+                    <input
+                        type="time"
+                        data-calendar-end
+                        aria-label="종료 시간"
+                        value={endTime}
+                        onChange={(e) => setEndTime(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1.5 text-[12.5px] font-semibold text-[#1C2B3A]"
+                    />
+                </div>
+                <div className="flex items-center gap-2">
+                    <span className="w-10 shrink-0 text-[11px] font-bold text-[#68798A]">내용</span>
+                    <input
+                        type="text"
+                        data-calendar-content
+                        aria-label="일정 제목·내용"
+                        value={content}
+                        placeholder="예: 윤혜림 전승 활동"
+                        onChange={(e) => setContent(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1.5 text-[12.5px] font-semibold text-[#1C2B3A]"
+                    />
+                </div>
+                <div>
+                    <span className="text-[11px] font-bold text-[#68798A]">참석자</span>
+                    <div className="mt-1 space-y-1">
+                        {groups.map((group) => (
+                            <div key={group.key} className="flex items-start gap-1.5">
+                                <span className="w-[52px] shrink-0 pt-1 text-[10px] font-semibold text-[#68798A]">
+                                    {group.label}
+                                </span>
+                                <div className="flex flex-wrap gap-1 min-w-0">{group.names.map(chip)}</div>
+                            </div>
+                        ))}
+                        {customNames.length > 0 && (
+                            <div className="flex items-start gap-1.5">
+                                <span className="w-[52px] shrink-0 pt-1 text-[10px] font-semibold text-[#68798A]">
+                                    추가
+                                </span>
+                                <div className="flex flex-wrap gap-1 min-w-0">{customNames.map(chip)}</div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+                {(localError || error) && (
+                    <p role="alert" data-calendar-error className="text-[11px] font-semibold text-rose-600">
+                        {localError || error}
+                    </p>
+                )}
+                <div className="flex items-center justify-end gap-1.5 pt-1">
+                    <button
+                        type="button"
+                        data-calendar-cancel
+                        onClick={onCancel}
+                        disabled={busy}
+                        className="rounded-xl px-3.5 py-2 text-[12px] font-semibold text-[#68798A] hover:bg-[#EEF2F7] transition-colors disabled:opacity-50"
+                    >
+                        취소
+                    </button>
+                    <button
+                        type="submit"
+                        data-calendar-confirm
+                        disabled={busy}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#A8362B] hover:bg-[#8E2C22] px-4 py-2 text-[12px] font-bold text-white transition-colors active:scale-95 disabled:opacity-60"
+                    >
+                        {busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                        {busy ? '추가 중…' : '추가'}
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+};
+
 const PhotosPages = ({ entries, editable = false, editor = null }) => {
     const pages = useMemo(() => {
         const out = [];
@@ -1398,12 +1865,15 @@ const ReportPreviewModal = ({
     onChangeSignature,
     onUpdateHeritagePhoto,
     onReplaceHeritagePhoto,
+    onAddHeritagePhotos,
+    heritageProcessing = 0,
     suspended = false,
     onClose,
 }) => {
     const {
         lectures,
         getPhotosForLecture,
+        addLecture,
         addLecturePhotos,
         replaceLecturePhoto,
         updateLecture,
@@ -1412,6 +1882,11 @@ const ReportPreviewModal = ({
     const [tab, setTab] = useState('report');
     // 사진 통합 — 「사진 없는 강습 건너뛰기」 옵션 (기본 ON)
     const [skipEmptyPhotos, setSkipEmptyPhotos] = useState(DEFAULT_SKIP_EMPTY_PHOTOS);
+    // 전승사진 캘린더 역추가 — 확인 창을 연 사진 · 등록을 마친 사진(「캘린더 등록됨」 배지)
+    const [calendarPhotoId, setCalendarPhotoId] = useState(null);
+    const [calendarBusy, setCalendarBusy] = useState(false);
+    const [calendarError, setCalendarError] = useState('');
+    const [registeredCalendarIds, setRegisteredCalendarIds] = useState(() => new Set());
     const [moreOpen, setMoreOpen] = useState(false);
     const [exporting, setExporting] = useState(null);
     const [checkPhase, setCheckPhase] = useState('checking'); // 'checking' | 'done'
@@ -1484,6 +1959,28 @@ const ReportPreviewModal = ({
     // 인쇄·PDF 포털도 같은 슬롯 목록을 그린다 — 건너뛰기 ON 이면 빈칸 없이, OFF 면 빈칸(「사진 없음」) 그대로
     const printPhotoEntries = photoEntries;
 
+    // 캘린더 확인 창을 연 전승사진 — 사진이 삭제되면 확인 창도 닫는다
+    const calendarPhoto = useMemo(
+        () => (calendarPhotoId ? heritagePhotos.find((photo) => photo.id === calendarPhotoId) || null : null),
+        [calendarPhotoId, heritagePhotos]
+    );
+    useEffect(() => {
+        if (calendarPhotoId && !calendarPhoto) setCalendarPhotoId(null);
+    }, [calendarPhotoId, calendarPhoto]);
+
+    // 문서 작성 모달이 열려 있는 동안 사진을 영역 밖에 잘못 놓아도 브라우저가 이미지 파일로 이동하지 않게 막는다
+    useEffect(() => {
+        const blockFileDrop = (e) => {
+            if (dragHasFiles(e)) e.preventDefault();
+        };
+        window.addEventListener('dragover', blockFileDrop);
+        window.addEventListener('drop', blockFileDrop);
+        return () => {
+            window.removeEventListener('dragover', blockFileDrop);
+            window.removeEventListener('drop', blockFileDrop);
+        };
+    }, []);
+
     const missingPhotoLectures = useMemo(
         () => lectures.filter((l) => getPhotosForLecture(l.id).length === 0),
         [lectures, getPhotosForLecture]
@@ -1495,11 +1992,15 @@ const ReportPreviewModal = ({
     const submissionLabel = formatKoreanDate(resolveSubmissionDate(reportSettings));
     const signatureLabel = customSignature ? '내 서명' : '기본 서명';
 
-    // ESC 닫기 — 서명 수정 칸이 위에 있으면 그것만, 설정 모달이 덮여 있으면(suspended) 문서 작성은 닫지 않는다
+    // ESC 닫기 — 캘린더 확인 창·서명 수정 칸이 위에 있으면 그것만, 설정 모달이 덮여 있으면(suspended) 문서 작성은 닫지 않는다
     useEffect(() => {
         if (suspended) return undefined;
         const onKey = (e) => {
             if (e.key !== 'Escape') return;
+            if (calendarPhotoId) {
+                if (!calendarBusy) setCalendarPhotoId(null);
+                return;
+            }
             if (signatureOpen) {
                 setSignatureOpen(false);
                 return;
@@ -1508,7 +2009,7 @@ const ReportPreviewModal = ({
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose, suspended, signatureOpen]);
+    }, [onClose, suspended, signatureOpen, calendarPhotoId, calendarBusy]);
 
     // 금고가 열리면(잠금 해제) 앞서 뜸었던 잠금 안내를 거둔다
     useEffect(() => {
@@ -1610,6 +2111,48 @@ const ReportPreviewModal = ({
     const handleUpdateHeritageCaption = (id, caption) => {
         if (!onUpdateHeritagePhoto) return;
         onUpdateHeritagePhoto(id, { caption, captionSuggested: false });
+    };
+
+    // 전승사진 카드 — 날짜를 고치면, 이름으로 자동 채운 캡션이면 그 날짜에 유효한 역할로 다시 채운다
+    const handleHeritageDateChange = (photo, nextDate) => {
+        if (!onUpdateHeritagePhoto || !nextDate) return;
+        const patch = { date: nextDate };
+        if (photo.captionSuggested && photo.detectedName) {
+            patch.caption = buildAutoCaptionForName(photo.detectedName, nextDate, roleLists);
+        }
+        onUpdateHeritagePhoto(photo.id, patch);
+    };
+
+    const handleHeritageCaptionChange = (photo, nextCaption) => {
+        if (!onUpdateHeritagePhoto) return;
+        onUpdateHeritagePhoto(photo.id, { caption: nextCaption, captionSuggested: false });
+    };
+
+    // 「📅 캘린더에 추가」 → 확인 창 → 「추가」를 누르면 기존 강습 일정 생성(addLecture)으로 등록
+    const handleOpenHeritageCalendar = (photo) => {
+        setCalendarError('');
+        setCalendarPhotoId(photo.id);
+    };
+
+    const handleConfirmHeritageCalendar = async (photo, payload) => {
+        if (calendarBusy) return;
+        setCalendarBusy(true);
+        setCalendarError('');
+        try {
+            const created = await addLecture(payload);
+            if (!created) {
+                setCalendarError('캘린더에 추가하지 못했어요. 잠시 후 다시 시도해 주세요.');
+                return;
+            }
+            setRegisteredCalendarIds((prev) => {
+                const next = new Set(prev);
+                next.add(photo.id);
+                return next;
+            });
+            setCalendarPhotoId(null);
+        } finally {
+            setCalendarBusy(false);
+        }
     };
 
     const reportEditor = {
@@ -1964,6 +2507,15 @@ const ReportPreviewModal = ({
                         </div>
                     </div>
 
+                    {/* 전승사진 바로 추가 — 사진 통합 탭 상단 슬림 존 (드래그 앤 드랍 + 사진 선택) */}
+                    {tab === 'photos' && (
+                        <HeritageQuickAddBar
+                            count={heritagePhotos.length}
+                            processing={heritageProcessing}
+                            onAddFiles={onAddHeritagePhotos}
+                        />
+                    )}
+
                     {/* 사진 통합 옵션 — 사진이 0장인 강습을 건너뛸지 (기본 ON) */}
                     {tab === 'photos' && (
                         <div
@@ -2008,6 +2560,16 @@ const ReportPreviewModal = ({
                             <p data-tab-note className="mb-3 text-center text-[11.5px] font-medium text-[#7A8B9B]">
                                 {tabNote}
                             </p>
+                        )}
+                        {tab === 'photos' && (
+                            <HeritageInlineList
+                                photos={heritagePhotos}
+                                lectures={lectures}
+                                registeredIds={registeredCalendarIds}
+                                onDateChange={handleHeritageDateChange}
+                                onCaptionChange={handleHeritageCaptionChange}
+                                onOpenCalendar={handleOpenHeritageCalendar}
+                            />
                         )}
                         {rosterPrompt && (
                             <div
@@ -2160,6 +2722,29 @@ const ReportPreviewModal = ({
                                     문서에 적용하고 닫기
                                 </button>
                             </div>
+                        </div>
+                    )}
+
+                    {/* 전승사진 캘린더 역추가 — 확인 창에서 「추가」를 눌러야만 일정이 만들어진다 (자동 등록 금지) */}
+                    {calendarPhoto && (
+                        <div
+                            data-heritage-calendar-backdrop
+                            className="absolute inset-0 z-[45] flex items-end sm:items-center justify-center bg-[#101B2A]/45 backdrop-blur-sm p-0 sm:p-5"
+                            onClick={() => {
+                                if (!calendarBusy) setCalendarPhotoId(null);
+                            }}
+                        >
+                            <HeritageCalendarForm
+                                key={calendarPhoto.id}
+                                photo={calendarPhoto}
+                                roleLists={roleLists}
+                                busy={calendarBusy}
+                                error={calendarError}
+                                onCancel={() => {
+                                    if (!calendarBusy) setCalendarPhotoId(null);
+                                }}
+                                onConfirm={(payload) => handleConfirmHeritageCalendar(calendarPhoto, payload)}
+                            />
                         </div>
                     )}
                 </div>
