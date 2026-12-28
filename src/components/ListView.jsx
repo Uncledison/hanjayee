@@ -57,24 +57,31 @@ const LectureRow = ({ lecture, photos, selected, onEdit, onSelectDate }) => {
             </div>
 
             {photos.length > 0 && (
-                <div className="hidden sm:flex items-center gap-1.5 shrink-0">
-                    {photos.slice(0, 2).map((photo) => {
-                        const label = photo.attendee_name ? `${photo.attendee_name} 전승사진` : '전승사진';
-                        return (
-                            <img
-                                key={photo.id}
-                                src={photo.photo_url}
-                                alt={label}
-                                loading="lazy"
-                                className="block w-10 h-10 lg:w-11 lg:h-11 object-cover rounded-xl border border-white shadow-[0_2px_6px_rgba(30,53,82,0.18)] bg-slate-100"
-                            />
-                        );
-                    })}
-                    {photos.length > 2 && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#2E6768]">
-                            <Camera size={10} />+{photos.length - 2}
-                        </span>
-                    )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {/* 좁은 화면(sm 미만)에서는 썸네일 대신 카메라+장수 배지만 보여 준다 */}
+                    <div className="hidden sm:flex items-center gap-1.5">
+                        {photos.slice(0, 2).map((photo) => {
+                            const label = photo.attendee_name ? `${photo.attendee_name} 전승사진` : '전승사진';
+                            return (
+                                <img
+                                    key={photo.id}
+                                    src={photo.photo_url}
+                                    alt={label}
+                                    loading="lazy"
+                                    className="block w-10 h-10 lg:w-11 lg:h-11 object-cover rounded-xl border border-white shadow-[0_2px_6px_rgba(30,53,82,0.18)] bg-slate-100"
+                                />
+                            );
+                        })}
+                    </div>
+                    <span
+                        data-photo-badge={photos.length}
+                        aria-label={`사진 ${photos.length}장`}
+                        title={`사진 ${photos.length}장`}
+                        className="inline-flex shrink-0 items-center gap-0.5 sm:gap-1 rounded-full border border-[#2E6768]/25 bg-[#2E6768]/[0.08] px-1.5 sm:px-2 py-[3px] text-[10px] sm:text-[10.5px] font-bold leading-none tabular-nums text-[#2E6768]"
+                    >
+                        <Camera size={11} strokeWidth={2.2} className="shrink-0" />
+                        {photos.length}
+                    </span>
                 </div>
             )}
 
@@ -225,7 +232,12 @@ const ListView = ({
                     {monthKeys.map((month) => (
                         <div key={month}>
                             {!focusMonth && (
-                                <h3 className="text-[15px] font-bold text-[#1C2B3A] mb-2 px-1 flex items-center justify-between">
+                                /* 모바일 — 스크롤 시 슬림 고정 바(실제 높이 49px) 바로 아래에 현재 월 제목이 붙어 따라온다.
+                                   부모 래퍼(div key={month}) 안에 있어야 다음 달 제목이 와서 밀어 올린다. */
+                                <div
+                                    data-month-sticky={month}
+                                    className="sticky top-[49px] lg:top-0 z-30 -mx-1 mb-2 flex items-center justify-between border-b border-[#1E3552]/10 bg-[#F8F4EE]/95 px-1 pb-2 pt-1.5 text-[15px] font-bold text-[#1C2B3A] backdrop-blur-md shadow-[0_10px_14px_-14px_rgba(30,53,82,0.35)]"
+                                >
                                     <span className="flex items-center gap-2">
                                         <span className="w-1.5 h-4 bg-[#B0362B] rounded-full" />
                                         {month}
@@ -233,7 +245,7 @@ const ListView = ({
                                     <span className="text-[11px] font-bold text-[#1E3552] bg-[#1E3552]/[0.07] px-2.5 py-0.5 rounded-full">
                                         {groupedLectures[month].length}건
                                     </span>
-                                </h3>
+                                </div>
                             )}
                             <div className="space-y-2">
                                 {groupedLectures[month].map((lecture) => (

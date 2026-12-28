@@ -177,6 +177,29 @@ function App() {
   const [view, setView] = useState('calendar'); // 모바일 탭: 'calendar' | 'list'
   const isDesktop = useIsDesktop();
 
+  // 모바일 — 아래로 스크롤해 상단 헤더가 화면 위로 벗어나면 1줄 슬림 고정 바(달력|목록 · 문서)를 띄운다
+  const [showSlimBar, setShowSlimBar] = useState(false);
+  useEffect(() => {
+    if (isDesktop || typeof window === 'undefined') {
+      setShowSlimBar(false);
+      return undefined;
+    }
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      setShowSlimBar(window.scrollY > 56);
+    };
+    const onScroll = () => {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [isDesktop]);
+
   // 카카오 로그인 상태 + 허용 계정 확인 — 잠금 스위치(VITE_REQUIRE_AUTH)가 꺼져 있으면
   // AuthGate 는 앱을 그대로 그리고, 아바타 메뉴·설정에서만 로그인 상태를 보여 준다.
   const auth = useAuthAccess();
@@ -382,6 +405,60 @@ function App() {
     <AuthGate auth={auth}>
       <LectureProvider>
         <div className="jn-app-bg">
+          {/* 모바일 전용 — 스크롤 시 화면 최상단에 고정되는 1줄 슬림 바 (달력 | 목록 · 문서).
+              헤더(z-40)와 같은 층, 월별 sticky 제목(z-30)보다 위, 모달(z-[70]+)보다 아래. */}
+          {showSlimBar && !isDesktop && (
+            <div
+              data-mobile-slim-bar
+              aria-label="상단 고정 메뉴"
+              className="animate-slim-bar-in fixed inset-x-0 top-0 z-40 border-b border-[#1E3552]/10 bg-[#F8F4EE]/95 shadow-[0_8px_20px_-18px_rgba(30,53,82,0.45)] backdrop-blur-xl lg:hidden"
+            >
+              <div className="mx-auto flex h-12 w-full max-w-[1400px] items-center justify-between gap-2 px-3 sm:px-5">
+                <div className="flex items-center gap-1 rounded-2xl border border-white/80 bg-white/60 p-0.5 backdrop-blur-xl">
+                  <button
+                    type="button"
+                    data-slim-tab="calendar"
+                    aria-pressed={view === 'calendar'}
+                    onClick={() => setView('calendar')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
+                      view === 'calendar'
+                        ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)]'
+                        : 'text-[#68798A]'
+                    }`}
+                  >
+                    <Calendar size={14} />
+                    달력
+                  </button>
+                  <button
+                    type="button"
+                    data-slim-tab="list"
+                    aria-pressed={view === 'list'}
+                    onClick={() => setView('list')}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[12.5px] font-bold transition-all ${
+                      view === 'list'
+                        ? 'bg-white text-[#1E3552] shadow-[0_2px_8px_rgba(30,53,82,0.14)]'
+                        : 'text-[#68798A]'
+                    }`}
+                  >
+                    <List size={14} />
+                    목록
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-slim-preview
+                  aria-label="문서 작성"
+                  title="문서 작성"
+                  onClick={() => setIsPreviewOpen(true)}
+                  className="jn-btn jn-btn-primary !rounded-xl !px-3 !py-2 !text-[12.5px]"
+                >
+                  <Play size={11} fill="currentColor" strokeWidth={1.5} />
+                  <span className="hidden min-[360px]:inline">문서</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-[1400px] flex-col px-3 sm:px-5 lg:px-7 pt-3 sm:pt-5 pb-20 lg:pb-6">
             {/* 헤더 — (모바일 1줄) 로고 + 전수노트 / 문서 작성 · 아바타 · (PC) + 일정 추가 · 단체 배지 */}
             <header className="jn-header relative z-40 px-3 sm:px-5 py-2 lg:py-3 flex items-center justify-between gap-2">
