@@ -25,6 +25,7 @@ import {
     Plus,
     Trash2,
     Search,
+    Sparkles,
 } from 'lucide-react';
 import { useLecture } from '../context/useLecture';
 import {
@@ -36,7 +37,14 @@ import {
     HWPX_HU_PER_PX,
 } from '../utils/hwpxGenerator';
 import { downloadWordFile } from '../utils/wordGenerator';
-import { resolvePlanSettings, resolveSubmissionDate, resolveOrganizationName } from '../utils/reportSettings';
+import {
+    DEFAULT_PLAN_TEXT,
+    createSpecialEvent,
+    formatPlanPeriod,
+    resolvePlanSettings,
+    resolveSubmissionDate,
+    resolveOrganizationName,
+} from '../utils/reportSettings';
 import {
     BANK_NAMES,
     CHANGE_TYPES,
@@ -76,6 +84,13 @@ import {
 } from '../utils/heritagePhotoIntake';
 import SignatureSettingsSection from './SignatureSettingsSection';
 import PostcodeSearchModal from './PostcodeSearchModal';
+import {
+    FACE_MODEL_LOAD_ERROR,
+    detectLargestFace,
+    listFaceProfiles,
+    loadFaceModels,
+    matchFaceDescriptor,
+} from '../utils/faceTools';
 
 // A4(210×297mm)을 96dpi CSS 픽셀로 — 794×1123px. 인쇄에서도 같은 px 이 그대로 A4 가 된다.
 const A4_W = 794;
@@ -683,14 +698,14 @@ const PlanLine = ({ text, style, insetLeft = 0, insetRight = 0 }) => (
 const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pageNumber = null }) => {
     const layout = useMemo(
         () =>
-            getPlanLayoutModel(model.plan.months || [], {
+            getPlanLayoutModel(model.plan.rows || [], {
                 planYear: model.nextYear,
                 reportDate: model.reportDate,
                 heritageTitle: model.heritageTitle,
             }),
         [model]
     );
-    const { page, body, title, table, info, month, bodyText, groups, submitParas, insets, signature } = layout;
+    const { page, body, title, table, info, period, bodyText, rows, submitParas, insets, signature } = layout;
 
     // 서명 상자 — 기본 서명은 원본 수치 그대로, 설정에서 올린 서명은 같은 상자 안에 비율을 지켜 가운데
     // (hwpxGenerator.computeCustomSignatureGeometry 와 같은 계산)
@@ -712,7 +727,7 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
     const owner10 = planType(info.owner);
     const sign14 = planType(info.sign);
     const detail11 = planType(info.detail);
-    const monthStyle = planType(month);
+    const periodStyle = planType(period);
     const bodyStyle = planType(bodyText);
     const lineBottom = PLAN_INNER_LINE;
 
@@ -824,40 +839,57 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
                     ))}
                 </div>
 
-                {/* ── 왼쪽 세로 머리글 (2~13행 = 12개월) ── */}
-                <div style={cellStyle({ gridColumn: 1, gridRow: '2 / span 12' })}>
+                {/* ── 왼쪽 세로 머리글 (2행부터 마지막 세부행까지) ── */}
+                <div style={cellStyle({ gridColumn: 1, gridRow: `2 / span ${rows.length}` })}>
                     {info.detail.lines.map((line, i) => (
                         <PlanLine key={i} text={line} style={detail11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
                     ))}
                 </div>
 
-                {/* ── 월별 구간: 월 칸(2열) + 세부계획(3~5열 병합) ── */}
-                {Array.from({ length: 12 }, (_, i) => (
-                    <div key={`m-${i}`} style={cellStyle({ gridColumn: 2, gridRow: 2 + i })}>
-                        <PlanLine text={`${i + 1}월`} style={monthStyle} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                    </div>
-                ))}
-                {groups.map((group, gi) => (
-                    <div
-                        key={`g-${gi}`}
-                        data-plan-group={group.start + 1}
-                        style={cellStyle({
-                            gridColumn: '3 / span 3',
-                            gridRow: `${2 + group.start} / span ${group.count}`,
-                            borderRight: false,
-                        })}
-                    >
-                        {group.lines.map((line, li) => (
-                            <PlanLine key={li} text={line} style={bodyStyle} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                        ))}
-                    </div>
+                {/* ── 안 A 세부계획 행: 기간 칸(2열) + 세부계획(3~5열 병합) ── */}
+                {rows.map((row, i) => (
+                    <Fragment key={row.id || `plan-row-${i}`}>
+                        <div
+                            data-plan-row={row.kind}
+                            data-plan-period
+                            style={cellStyle({ gridColumn: 2, gridRow: 2 + i })}
+                        >
+                            {row.periodLines.map((line, li) => (
+                                <PlanLine
+                                    key={li}
+                                    text={line}
+                                    style={periodStyle}
+                                    insetLeft={paraHalf.left}
+                                    insetRight={paraHalf.right}
+                                />
+                            ))}
+                        </div>
+                        <div
+                            data-plan-content
+                            style={cellStyle({
+                                gridColumn: '3 / span 3',
+                                gridRow: 2 + i,
+                                borderRight: false,
+                            })}
+                        >
+                            {row.contentLines.map((line, li) => (
+                                <PlanLine
+                                    key={li}
+                                    text={line}
+                                    style={bodyStyle}
+                                    insetLeft={paraHalf.left}
+                                    insetRight={paraHalf.right}
+                                />
+                            ))}
+                        </div>
+                    </Fragment>
                 ))}
 
-                {/* ── 하단 제출 문구 행 (14행, 5열 병합) ── */}
+                {/* ── 하단 제출 문구 행 (5열 병합) ── */}
                 <div
                     style={cellStyle({
                         gridColumn: '1 / span 5',
-                        gridRow: 14,
+                        gridRow: 2 + rows.length,
                         borderRight: false,
                         borderBottom: false,
                         marginX: insets.submitCellMarginX,
@@ -1242,13 +1274,81 @@ const HeritageInlineList = ({
     onDateChange,
     onCaptionChange,
     onOpenCalendar,
+    onRemove,
 }) => {
+    // 「얼굴로 이름 추천」 — 설정에 등록해 둔 기준 얼굴 프로필로 사진마다 이름을 찾아 캡션에 채운다
+    // (프로필 등록은 아바타 → 설정의 「기준 얼굴 등록」, 계산은 이 브라우저 안에서만 한다)
+    const [suggestBusy, setSuggestBusy] = useState(null);
+    const [suggestNotice, setSuggestNotice] = useState('');
+    const handleFaceSuggest = async () => {
+        if (suggestBusy) return;
+        const profiles = listFaceProfiles();
+        if (profiles.length === 0) {
+            setSuggestNotice('설정의 「기준 얼굴 등록」에서 이름을 아는 분의 얼굴을 먼저 등록해 주세요.');
+            return;
+        }
+        setSuggestNotice('');
+        setSuggestBusy({ done: 0, total: photos.length });
+        try {
+            await loadFaceModels();
+            let matched = 0;
+            for (let i = 0; i < photos.length; i += 1) {
+                const photo = photos[i];
+                try {
+                    const face = await detectLargestFace(photo.originalUrl || photo.previewUrl, {
+                        withDescriptors: true,
+                    });
+                    if (face && face.descriptor) {
+                        const hit = matchFaceDescriptor(face.descriptor, profiles);
+                        if (hit) {
+                            onCaptionChange(photo, hit.profile.name, { suggested: true });
+                            matched += 1;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('얼굴 추천 중 사진을 건너뜁니다:', photo && photo.caption, err);
+                }
+                setSuggestBusy({ done: i + 1, total: photos.length });
+            }
+            setSuggestNotice(
+                matched > 0
+                    ? `${matched}장의 이름을 추천했어요. 캡션을 한 번 확인해 주세요.`
+                    : '등록한 얼굴과 맞는 사진을 찾지 못했어요.'
+            );
+        } catch (err) {
+            setSuggestNotice((err && err.message) || FACE_MODEL_LOAD_ERROR);
+        } finally {
+            setSuggestBusy(null);
+        }
+    };
+
     if (photos.length === 0) return null;
     return (
         <div data-heritage-inline-list className="mx-auto mb-3 w-full max-w-[794px] space-y-1.5">
-            <p className="px-0.5 text-[11px] font-bold text-[#68798A] break-keep">
-                전승사진 {photos.length}장 · 날짜·캡션 확인 · 캘린더에 없으면 추가
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-0.5">
+                <p className="text-[11px] font-bold text-[#68798A] break-keep">
+                    전승사진 {photos.length}장 · 날짜·캡션 확인 · 캘린더에 없으면 추가
+                </p>
+                <button
+                    type="button"
+                    data-heritage-face-suggest
+                    onClick={handleFaceSuggest}
+                    disabled={!!suggestBusy}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#1E3552]/15 bg-white px-2 py-1 text-[11px] font-bold text-[#1E3552] hover:bg-[#EEF2F7] disabled:opacity-60 transition-colors"
+                >
+                    {suggestBusy ? (
+                        <Loader2 size={11} className="animate-spin" />
+                    ) : (
+                        <Sparkles size={11} strokeWidth={2.2} />
+                    )}
+                    {suggestBusy ? `추천 중 ${suggestBusy.done}/${suggestBusy.total}` : '얼굴로 이름 추천'}
+                </button>
+            </div>
+            {suggestNotice && (
+                <p data-heritage-face-suggest-notice className="px-0.5 text-[11px] font-medium text-[#2E6768]">
+                    {suggestNotice}
+                </p>
+            )}
             {photos.map((photo) => {
                 const sourceLabel = dateSourceLabel(photo.dateSource);
                 const missingDate = isCalendarDateMissing(photo.date, lectures);
@@ -1282,6 +1382,14 @@ const HeritageInlineList = ({
                                         className="inline-flex items-center rounded-md border border-[#1E3552]/10 bg-[#1E3552]/[0.05] px-1.5 py-0.5 text-[9.5px] font-bold text-[#2E6768] whitespace-nowrap"
                                     >
                                         {sourceLabel}
+                                    </span>
+                                )}
+                                {photo.captionSuggested && (
+                                    <span
+                                        data-heritage-caption-suggested={photo.id}
+                                        className="inline-flex items-center rounded-md border border-[#C9A45C]/40 bg-[#C9A45C]/10 px-1.5 py-0.5 text-[9.5px] font-bold text-[#7A5B1E] whitespace-nowrap"
+                                    >
+                                        얼굴 추천
                                     </span>
                                 )}
                                 {photo.detectedName && (
@@ -1321,6 +1429,18 @@ const HeritageInlineList = ({
                                     📅 캘린더에 추가
                                 </button>
                             ) : null}
+                            {onRemove && (
+                                <button
+                                    type="button"
+                                    data-heritage-inline-remove={photo.id}
+                                    aria-label={`${photo.caption || '전승사진'} 삭제`}
+                                    title="사진 삭제"
+                                    onClick={() => onRemove(photo.id)}
+                                    className="shrink-0 p-1.5 rounded-lg text-[#8393A2] hover:text-[#A8362B] hover:bg-[#A8362B]/[0.08] transition-colors"
+                                >
+                                    <Trash2 size={13} />
+                                </button>
+                            )}
                         </div>
                     </div>
                 );
@@ -2373,16 +2493,16 @@ const RosterInlineEditor = ({ roster, roleLists, targetYear, onChangeRoster, onO
 
                     <p className="text-[10.5px] leading-relaxed text-[#8393A2]">
                         모든 항목을 이 탭에서 바로 고칠 수 있어요. 바꾼 내용은 자동으로 저장되고 미리보기·인쇄·한글에
-                        바로 반영됩니다. 같은 내용은{' '}
+                        바로 반영됩니다. 금고 잠금·백업은{' '}
                         <button
                             type="button"
                             data-roster-inline-open-settings
-                            onClick={() => onOpenSettings && onOpenSettings('roster')}
+                            onClick={() => onOpenSettings && onOpenSettings('vault')}
                             className="font-bold text-[#1E3552] underline underline-offset-2 hover:text-[#A8362B]"
                         >
-                            설정의 명단 입력란
+                            설정의 금고
                         </button>
-                        에서도 고칠 수 있어요.
+                        에서 관리해요.
                     </p>
                 </div>
             )}
@@ -2391,6 +2511,200 @@ const RosterInlineEditor = ({ roster, roleLists, targetYear, onChangeRoster, onO
                     onSelect={applyPostcodeAddress}
                     onClose={() => setPostcodeTarget(null)}
                 />
+            )}
+        </section>
+    );
+};
+
+// ───────────────────── 실적·계획 탭 · 계획서(안 A) + 서명 인라인 편집 ─────────────────────
+// 「문서 작성 → 실적·계획」 탭에서 내년도 전수교육 계획서를 바로 고친다(설정 모달에 있던 것을 옮겨 왔다):
+//   ① 연중 공통 (1~12월) — 한 번 입력하면 계획표 맨 위 「연중 (1~12월)」 1행으로 인쇄
+//   ② 기간·월별 특별 일정 — 시작월 ~ 끝월 + 내용 한 줄씩, 목록 맨 아래 전폭 「+ 특별 일정 추가」
+//   ③ 보유자 서명 — SignatureSettingsSection 재사용(등록·변경·기본값 복원·미리보기)
+// 바꾼 내용은 onChangeSettings → App(reportSettings)로 즉시 저장되어 미리보기·인쇄(PDF)·.hwpx 가 함께 바뀐다.
+const PLAN_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
+
+const PlanInlineEditor = ({
+    settings,
+    onChangeSettings,
+    customSignature = '',
+    onChangeSignature,
+    open,
+    onToggle,
+    blockRef,
+}) => {
+    const plan = useMemo(() => resolvePlanSettings(settings), [settings]);
+    const { commonPlan, specialEvents } = plan;
+    const patch = (p) => onChangeSettings(p);
+    const updateEvent = (id, p) =>
+        patch({ specialEvents: specialEvents.map((ev) => (ev.id === id ? { ...ev, ...p } : ev)) });
+    const removeEvent = (id) => patch({ specialEvents: specialEvents.filter((ev) => ev.id !== id) });
+    const addEvent = () => patch({ specialEvents: [...specialEvents, createSpecialEvent()] });
+    // 시작월을 끝월보다 크게 고르면 끝월을 같이 옮기고, 끝월을 시작월보다 작게 고르면 시작월을 같이 옮긴다
+    // (기간은 항상 시작월 ≤ 끝월 — 저장할 때의 정규화가 값을 되돌리지 않도록)
+    const changeStartMonth = (ev, value) => {
+        const startMonth = Number(value);
+        const endMonth = ev.endMonth < startMonth ? startMonth : ev.endMonth;
+        updateEvent(ev.id, { startMonth, endMonth });
+    };
+    const changeEndMonth = (ev, value) => {
+        const endMonth = Number(value);
+        const startMonth = ev.startMonth > endMonth ? endMonth : ev.startMonth;
+        updateEvent(ev.id, { startMonth, endMonth });
+    };
+
+    return (
+        <section
+            data-plan-inline-editor
+            ref={blockRef}
+            className="rounded-2xl border border-[#1E3552]/10 bg-white/85 backdrop-blur-sm shadow-glass overflow-hidden"
+        >
+            <div className="flex items-center gap-2 px-3 py-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
+                    <FileText size={15} />
+                </span>
+                <div className="min-w-0 flex-1">
+                    <h3 className="text-[13px] font-bold text-[#1C2B3A] leading-tight">계획서 편집</h3>
+                    <p className="text-[11px] font-medium text-[#68798A] truncate">
+                        연중 공통 · 특별 일정 {specialEvents.length}개 · 서명 {customSignature ? '내 서명' : '기본 서명'}
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    data-plan-inline-toggle
+                    aria-expanded={open}
+                    onClick={onToggle}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11.5px] font-bold text-[#1E3552] bg-[#1E3552]/[0.06] hover:bg-[#1E3552]/[0.1] transition-colors"
+                >
+                    {open ? '접기' : '편집'}
+                    <ChevronDown size={13} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+            </div>
+            {open && (
+                <div className="border-t border-[#1E3552]/10 px-3 py-3 space-y-3">
+                    {/* ① 연중 공통 (1~12월) */}
+                    <label className="block min-w-0">
+                        <span className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                            <span className="text-[11.5px] font-bold text-[#3d5b5d]">① 연중 공통 (1~12월)</span>
+                            <span className="text-[10.5px] font-semibold text-[#8393A2]">
+                                매월 공통 정기 전수교육 · 계획표 맨 위 1행
+                            </span>
+                        </span>
+                        <textarea
+                            data-plan-common
+                            aria-label="연중 공통 계획 (1~12월)"
+                            rows={6}
+                            value={commonPlan}
+                            placeholder={DEFAULT_PLAN_TEXT}
+                            onChange={(e) => patch({ commonPlan: e.target.value })}
+                            className="block w-full min-w-0 resize-y text-[12.5px] font-medium leading-relaxed text-[#1C2B3A] !py-2 !px-2.5"
+                        />
+                    </label>
+
+                    {/* ② 기간·월별 특별 일정 */}
+                    <div data-plan-special-block>
+                        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                            <span className="text-[11.5px] font-bold text-[#3d5b5d]">② 기간·월별 특별 일정</span>
+                            <span className="text-[10.5px] font-semibold text-[#8393A2]">
+                                예: 5월~11월 전수학교 출강 · 11월 정기 공연
+                            </span>
+                        </div>
+                        {specialEvents.length === 0 ? (
+                            <p data-plan-special-empty className="mb-1.5 text-[11px] text-[#8393A2]">
+                                아직 특별 일정이 없어요. 아래 「+ 특별 일정 추가」로 넣어 주세요.
+                            </p>
+                        ) : (
+                            <div data-plan-special-list className="space-y-1.5">
+                                {specialEvents.map((ev) => (
+                                    <div
+                                        key={ev.id}
+                                        data-plan-special-row
+                                        data-event-id={ev.id}
+                                        className="rounded-xl border border-[#1E3552]/10 bg-[#F8F4EE] p-1.5 min-w-0"
+                                    >
+                                        <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 min-w-0">
+                                            <div className="flex items-center gap-1 shrink-0">
+                                                <select
+                                                    data-plan-start-month
+                                                    aria-label="시작월"
+                                                    value={ev.startMonth}
+                                                    onChange={(e) => changeStartMonth(ev, e.target.value)}
+                                                    className="w-[4.7rem] shrink-0 text-[12px] font-semibold !py-1.5 !px-1.5"
+                                                >
+                                                    {PLAN_MONTH_OPTIONS.map((m) => (
+                                                        <option key={m} value={m}>
+                                                            {m}월
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                                <span className="text-[11px] font-bold text-[#8393A2]">~</span>
+                                                <select
+                                                    data-plan-end-month
+                                                    aria-label="끝월"
+                                                    value={ev.endMonth}
+                                                    onChange={(e) => changeEndMonth(ev, e.target.value)}
+                                                    className="w-[4.7rem] shrink-0 text-[12px] font-semibold !py-1.5 !px-1.5"
+                                                >
+                                                    {PLAN_MONTH_OPTIONS.map((m) => (
+                                                        <option key={m} value={m}>
+                                                            {m}월
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                <input
+                                                    type="text"
+                                                    data-plan-event-content
+                                                    aria-label="특별 일정 내용"
+                                                    placeholder="내용 (예: 전수학교 출강)"
+                                                    value={ev.content}
+                                                    onChange={(e) =>
+                                                        updateEvent(ev.id, { content: e.target.value })
+                                                    }
+                                                    className="flex-1 min-w-0 text-[12.5px] font-semibold text-[#1C2B3A] !py-1.5 !px-2"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    data-plan-event-remove
+                                                    aria-label={`${formatPlanPeriod(
+                                                        ev.startMonth,
+                                                        ev.endMonth
+                                                    )} ${ev.content || '특별 일정'} 삭제`}
+                                                    onClick={() => removeEvent(ev.id)}
+                                                    className="p-1.5 rounded-lg text-[#8393A2] hover:text-[#A8362B] hover:bg-[#A8362B]/[0.08] transition-colors shrink-0"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <button
+                            type="button"
+                            data-plan-add-event
+                            onClick={addEvent}
+                            className="mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#1E3552]/30 bg-[#1E3552]/[0.04] hover:bg-[#1E3552]/[0.09] text-[12.5px] font-bold text-[#1E3552] py-2.5 transition-colors active:scale-[0.99]"
+                        >
+                            <Plus size={14} strokeWidth={2.4} /> 특별 일정 추가
+                        </button>
+                    </div>
+
+                    {/* ③ 보유자 서명 — 설정에 있던 서명 등록·변경·복원을 이 탭으로 통합 */}
+                    <div data-plan-signature-block className="border-t border-[#1E3552]/10 pt-3">
+                        <SignatureSettingsSection
+                            customSignature={customSignature}
+                            onChangeSignature={onChangeSignature || (() => {})}
+                        />
+                    </div>
+
+                    <p className="text-[10.5px] leading-relaxed text-[#8393A2]">
+                        바꾼 내용은 자동으로 저장되고 미리보기·인쇄(PDF)·한글(.hwpx)에 바로 반영됩니다. 계획표
+                        맨 위 「연중 (1~12월)」 1행과 아래 특별 일정 행으로 인쇄됩니다.
+                    </p>
+                </div>
             )}
         </section>
     );
@@ -2425,6 +2739,7 @@ const CheckChip = ({ tone = 'ok', icon, children, onClick, title, ...rest }) => 
 
 const ReportPreviewModal = ({
     reportSettings,
+    onChangeSettings,
     heritagePhotos = [],
     roster,
     onChangeRoster,
@@ -2436,8 +2751,11 @@ const ReportPreviewModal = ({
     onChangeSignature,
     onUpdateHeritagePhoto,
     onReplaceHeritagePhoto,
+    onRemoveHeritagePhoto,
     onAddHeritagePhotos,
     heritageProcessing = 0,
+    initialTab = 'report',
+    tabRequest = 0,
     suspended = false,
     onClose,
 }) => {
@@ -2450,7 +2768,7 @@ const ReportPreviewModal = ({
         updateLecture,
         photosAvailable = true,
     } = useLecture();
-    const [tab, setTab] = useState('report');
+    const [tab, setTab] = useState(initialTab);
     // 사진 통합 — 「사진 없는 강습 건너뛰기」 옵션 (기본 ON)
     const [skipEmptyPhotos, setSkipEmptyPhotos] = useState(DEFAULT_SKIP_EMPTY_PHOTOS);
     // 전승사진 캘린더 역추가 — 확인 창을 연 사진 · 등록을 마친 사진(「캘린더 등록됨」 배지)
@@ -2464,15 +2782,26 @@ const ReportPreviewModal = ({
     const [rosterPrompt, setRosterPrompt] = useState(false);
     const [copied, setCopied] = useState(false);
     const [customSize, setCustomSize] = useState(null);
-    // 인라인 편집 상태 — 참석 명단(실적·계획 탭), 서명 수정(계획서), 사진(사진 통합 탭)
+    // 인라인 편집 상태 — 참석 명단(실적·계획 탭), 계획서(실적·계획 탭), 사진(사진 통합 탭)
     const [attendeeEditId, setAttendeeEditId] = useState(null);
     const [attendeeSaving, setAttendeeSaving] = useState(false);
     const [attendeeError, setAttendeeError] = useState('');
-    const [signatureOpen, setSignatureOpen] = useState(false);
+    // 계획서(안 A) + 서명 인라인 편집 칸 — 기본 펼침
+    const [planEditorOpen, setPlanEditorOpen] = useState(true);
+    const planEditorRef = useRef(null);
     const copyTimerRef = useRef(null);
     const pagesWrapRef = useRef(null);
     const bodyScrollRef = useRef(null);
     const previewScale = useFitScale(pagesWrapRef);
+
+    // 설정 모달의 「문서 작성 탭에서 바로 편집」·다른 버튼으로 열린 탭 — 요청이 올 때마다 그 탭으로 전환한다
+    useEffect(() => {
+        if (!tabRequest) return;
+        setTab(initialTab);
+        setRosterPrompt(false);
+        setMoreOpen(false);
+        if (bodyScrollRef.current) bodyScrollRef.current.scrollTop = 0;
+    }, [tabRequest, initialTab]);
 
     const organizationName = resolveOrganizationName(reportSettings);
     const contactEmail = String((reportSettings && reportSettings.contactEmail) || '').trim();
@@ -2576,7 +2905,7 @@ const ReportPreviewModal = ({
     const submissionLabel = formatKoreanDate(resolveSubmissionDate(reportSettings));
     const signatureLabel = customSignature ? '내 서명' : '기본 서명';
 
-    // ESC 닫기 — 캘린더 확인 창·서명 수정 칸이 위에 있으면 그것만, 설정 모달이 덮여 있으면(suspended) 문서 작성은 닫지 않는다
+    // ESC 닫기 — 캘린더 확인 창이 위에 있으면 그것만, 설정 모달이 덮여 있으면(suspended) 문서 작성은 닫지 않는다
     useEffect(() => {
         if (suspended) return undefined;
         const onKey = (e) => {
@@ -2585,15 +2914,22 @@ const ReportPreviewModal = ({
                 if (!calendarBusy) setCalendarPhotoId(null);
                 return;
             }
-            if (signatureOpen) {
-                setSignatureOpen(false);
-                return;
-            }
             onClose();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose, suspended, signatureOpen, calendarPhotoId, calendarBusy]);
+    }, [onClose, suspended, calendarPhotoId, calendarBusy]);
+
+    // 계획서의 [서명 수정] — 실적·계획 탭 인라인 편집 칸을 펼치고 서명 영역으로 스크롤한다
+    const focusPlanSignature = () => {
+        setPlanEditorOpen(true);
+        window.setTimeout(() => {
+            const target = planEditorRef.current && planEditorRef.current.querySelector('[data-signature-section]');
+            if (target && typeof target.scrollIntoView === 'function') {
+                target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            }
+        }, 60);
+    };
 
     // 금고가 열리면(잠금 해제) 앞서 뜸었던 잠금 안내를 거둔다
     useEffect(() => {
@@ -2707,9 +3043,9 @@ const ReportPreviewModal = ({
         onUpdateHeritagePhoto(photo.id, patch);
     };
 
-    const handleHeritageCaptionChange = (photo, nextCaption) => {
+    const handleHeritageCaptionChange = (photo, nextCaption, opts = {}) => {
         if (!onUpdateHeritagePhoto) return;
-        onUpdateHeritagePhoto(photo.id, { caption: nextCaption, captionSuggested: false });
+        onUpdateHeritagePhoto(photo.id, { caption: nextCaption, captionSuggested: !!opts.suggested });
     };
 
     // 「📅 캘린더에 추가」 → 확인 창 → 「추가」를 누르면 기존 강습 일정 생성(addLecture)으로 등록
@@ -2817,7 +3153,7 @@ const ReportPreviewModal = ({
                         model={model}
                         signatureSrc={signatureSrc}
                         customSize={customSize}
-                        onEditSignature={onChangeSignature ? () => setSignatureOpen(true) : null}
+                        onEditSignature={onChangeSignature ? focusPlanSignature : null}
                         pageNumber={planPageNumber}
                     />
                 </>
@@ -2889,7 +3225,7 @@ const ReportPreviewModal = ({
                   ? `사진 없는 강습 ${skippedLectureCount}건은 건너뛰었습니다 — 옵션을 끄면 빈 칸으로 출력됩니다`
                   : ''
             : tab === 'report'
-              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 계획서의 [서명 수정]으로 서명 변경`
+              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 위 「계획서 편집」에서 연중 공통·특별 일정·서명 변경`
               : tab === 'roster' && !rosterLocked
                 ? `구성원 ${normalizedRoster.members.length}명 · 변경·신규 ${
                       normalizedRoster.changes.filter((c) => CHANGE_ROWS_OF(c).length > 0).length
@@ -3149,6 +3485,19 @@ const ReportPreviewModal = ({
                                 {tabNote}
                             </p>
                         )}
+                        {tab === 'report' && onChangeSettings && (
+                            <div data-plan-inline-wrap className="mx-auto mb-4 w-full max-w-[794px]">
+                                <PlanInlineEditor
+                                    settings={reportSettings}
+                                    onChangeSettings={onChangeSettings}
+                                    customSignature={customSignature}
+                                    onChangeSignature={onChangeSignature}
+                                    open={planEditorOpen}
+                                    onToggle={() => setPlanEditorOpen((v) => !v)}
+                                    blockRef={planEditorRef}
+                                />
+                            </div>
+                        )}
                         {tab === 'photos' && (
                             <HeritageInlineList
                                 photos={heritagePhotos}
@@ -3157,6 +3506,7 @@ const ReportPreviewModal = ({
                                 onDateChange={handleHeritageDateChange}
                                 onCaptionChange={handleHeritageCaptionChange}
                                 onOpenCalendar={handleOpenHeritageCalendar}
+                                onRemove={onRemoveHeritagePhoto}
                             />
                         )}
                         {rosterPrompt && (
@@ -3270,59 +3620,6 @@ const ReportPreviewModal = ({
                             </p>
                         )}
                     </div>
-
-                    {/* 서명 수정 — 문서 작성 화면 안에서 기존 서명 편집(서명 사진 업로드·되돌리기)을 그대로 연다 */}
-                    {signatureOpen && (
-                        <div
-                            data-signature-editor-backdrop
-                            className="absolute inset-0 z-[40] flex items-end sm:items-center justify-center bg-[#101B2A]/40 backdrop-blur-sm p-0 sm:p-5"
-                            onClick={() => setSignatureOpen(false)}
-                        >
-                            <div
-                                role="dialog"
-                                aria-modal="true"
-                                aria-label="서명 수정"
-                                data-signature-editor
-                                onClick={(e) => e.stopPropagation()}
-                                className="w-full sm:max-w-md max-h-[92%] overflow-y-auto custom-scrollbar rounded-t-3xl sm:rounded-3xl border border-white/85 bg-white/95 backdrop-blur-xl p-4 sm:p-5 shadow-2xl animate-fade-in"
-                            >
-                                <div className="flex items-center justify-between gap-2 mb-3">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
-                                            <Pencil size={15} />
-                                        </span>
-                                        <div className="min-w-0">
-                                            <h3 className="text-[15px] font-bold text-[#1C2B3A] leading-tight">서명 수정</h3>
-                                            <p className="text-[11px] font-medium text-[#68798A] truncate">
-                                                계획서 「한 자 이 (서명)」 뒤에 들어가는 서명을 바꿉니다
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        data-signature-editor-close
-                                        aria-label="서명 수정 닫기"
-                                        onClick={() => setSignatureOpen(false)}
-                                        className="p-1.5 rounded-full text-[#68798A] hover:bg-white hover:text-[#1C2B3A] transition-colors shrink-0"
-                                    >
-                                        <X size={18} />
-                                    </button>
-                                </div>
-                                <SignatureSettingsSection
-                                    customSignature={customSignature}
-                                    onChangeSignature={(url) => onChangeSignature && onChangeSignature(url)}
-                                />
-                                <button
-                                    type="button"
-                                    data-signature-editor-done
-                                    onClick={() => setSignatureOpen(false)}
-                                    className="mt-4 w-full rounded-xl bg-[#1E3552] hover:bg-[#16283E] text-white text-[13px] font-bold py-2.5 transition-colors active:scale-[0.99]"
-                                >
-                                    문서에 적용하고 닫기
-                                </button>
-                            </div>
-                        </div>
-                    )}
 
                     {/* 전승사진 캘린더 역추가 — 확인 창에서 「추가」를 눌러야만 일정이 만들어진다 (자동 등록 금지) */}
                     {calendarPhoto && (
