@@ -673,6 +673,46 @@ const PLAN_OUTER_INSET = 1; // 선 두께의 절반 → 선 중심이 표 경계
 const PLAN_INNER_LINE = '0.12mm solid #787878';
 const PLAN_FONT_FAMILY = "'Malgun Gothic', '맑은 고딕', 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
 
+// 타임라인 「항목」 칸 글씨를 .hwpx 와 **같은 자리에서** 줄바꿈한다.
+//   .hwpx(hwpxGenerator 의 getLineStarts)는 글자 폭을 보수적으로 계산해 줄을 나눈 뒤 그 자리에 줄바꿈을 박아 둔다.
+//   (한글·CJK 1000 hu · 공백 350 hu · 그 외 560 hu, fontScale 로 나눈 안쪽 폭 안에서)
+//   미리보기는 브라우저 글꼴 폭으로 자연 줄바꿈을 하면 실제 글꼴이 계산값보다 좁아 한 글자씩 더 들어가
+//   .hwpx 와 다른 곳에서 끊기므로, 같은 규칙으로 나눈 줄을 그대로 그린다.
+const planCharWidth = (ch) => {
+    if (ch === ' ') return 350;
+    const code = ch.codePointAt(0);
+    const wide =
+        (code >= 0x1100 && code <= 0x11ff) || // 한글 자모
+        (code >= 0x2e80 && code <= 0xd7ff) || // CJK · 한글 음절
+        (code >= 0xf900 && code <= 0xfaff) ||
+        (code >= 0xff00 && code <= 0xff60);
+    return wide ? 1000 : 560;
+};
+const wrapPlanCellLines = (text, width, marginX, fontScale = 1) => {
+    const s = String(text ?? '');
+    if (!s) return [''];
+    const innerWidth = Math.max(1, (width - marginX * 2) / (fontScale || 1));
+    const starts = [0];
+    let lineWidth = 0;
+    let offset = 0;
+    for (const ch of s) {
+        if (ch === '\n') {
+            starts.push(offset + 1);
+            lineWidth = 0;
+            offset += 1;
+            continue;
+        }
+        const w = planCharWidth(ch);
+        if (lineWidth + w > innerWidth && lineWidth > 0) {
+            starts.push(offset);
+            lineWidth = 0;
+        }
+        lineWidth += w;
+        offset += ch.length;
+    }
+    return starts.map((from, i) => s.slice(from, i + 1 < starts.length ? starts[i + 1] : s.length).replace(/\n$/, ''));
+};
+
 // 계획서 글자 한 벌 — { vertsize, lineHeight(HWPUNIT), align }
 const planType = ({ vertsize, lineHeight, align, letterSpacing = 0 }) => ({
     fontSize: huPx(vertsize),
@@ -1037,9 +1077,30 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
                                         ...tlDataStyle({ borderBottom: !last, align: 'left' }),
                                         gridColumn: 2,
                                         gridRow,
+                                        overflow: 'hidden',
                                     }}
                                 >
-                                    {row.label || '\u00a0'}
+                                    {(row.label
+                                        ? wrapPlanCellLines(
+                                              row.label,
+                                              timeline.colWidths[1],
+                                              timeline.marginX,
+                                              timeline.vertsize / 1000
+                                          )
+                                        : ['']
+                                    ).map((line, li) => (
+                                        <div
+                                            key={li}
+                                            data-plan-timeline-label-line
+                                            style={{
+                                                whiteSpace: 'pre',
+                                                maxWidth: '100%',
+                                                overflow: 'hidden',
+                                            }}
+                                        >
+                                            {line || '\u00a0'}
+                                        </div>
+                                    ))}
                                 </div>
                                 {row.cells.map((cell, ci) => (
                                     <div
