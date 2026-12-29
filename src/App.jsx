@@ -214,6 +214,23 @@ function App() {
 
   // 미리보기 모달 · 안내(약관) 모달
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+  // 「문서 작성」에서 열 탭 — 설정의 「문서 작성 탭에서 바로 편집」 버튼으로 특정 탭을 바로 연다
+  const [previewTab, setPreviewTab] = useState('report');
+  const [previewTabRequest, setPreviewTabRequest] = useState(0);
+  const openPreview = useCallback((tab = 'report') => {
+    setPreviewTab(tab === 'photos' || tab === 'roster' ? tab : 'report');
+    setPreviewTabRequest((n) => n + 1);
+    setIsPreviewOpen(true);
+  }, []);
+  // 설정 모달의 바로가기 → 설정을 닫고 「문서 작성」 모달의 해당 탭을 연다
+  const openDocumentTab = useCallback(
+    (tab) => {
+      setIsSettingsOpen(false);
+      setSettingsFocus(null);
+      openPreview(tab);
+    },
+    [openPreview]
+  );
   const [policyDoc, setPolicyDoc] = useState(null); // null | 'terms' | 'privacy' | 'security'
 
   // 설정 모달 · 보고서 설정(2부·3부 제목) · 전승사진(메모리) · 명단(암호화 금고 또는 이 기기 전용)
@@ -346,18 +363,6 @@ function App() {
     });
   }, []);
 
-  const handleClearHeritagePhotos = useCallback(() => {
-    setHeritagePhotos((prev) => {
-      prev.forEach((photo) => {
-        if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
-        if (photo.originalUrl && photo.originalUrl !== photo.previewUrl) {
-          URL.revokeObjectURL(photo.originalUrl);
-        }
-      });
-      return [];
-    });
-  }, []);
-
   const openForm = (date) => {
     setSelectedDate(format(date, 'yyyy-MM-dd'));
     setEditingLecture(null);
@@ -449,7 +454,7 @@ function App() {
                   data-slim-preview
                   aria-label="문서 작성"
                   title="문서 작성"
-                  onClick={() => setIsPreviewOpen(true)}
+                  onClick={() => openPreview('report')}
                   className="jn-btn jn-btn-primary !rounded-xl !px-3 !py-2 !text-[12.5px]"
                 >
                   <Play size={11} fill="currentColor" strokeWidth={1.5} />
@@ -496,7 +501,7 @@ function App() {
                 <button
                   type="button"
                   data-header-preview
-                  onClick={() => setIsPreviewOpen(true)}
+                  onClick={() => openPreview('report')}
                   className="jn-btn jn-btn-primary !py-2 !px-3 !text-[12.5px] lg:!py-2.5 lg:!px-3.5 lg:!text-[13.5px]"
                 >
                   <Play size={11} fill="currentColor" strokeWidth={1.5} />
@@ -580,7 +585,7 @@ function App() {
                     focusMonth={isDesktop ? currentMonth : null}
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
-                    onOpenPreview={() => setIsPreviewOpen(true)}
+                    onOpenPreview={() => openPreview('report')}
                   />
                 </section>
               </div>
@@ -630,6 +635,7 @@ function App() {
           {isPreviewOpen && (
             <ReportPreviewModal
               reportSettings={reportSettings}
+              onChangeSettings={handleSettingsChange}
               heritagePhotos={heritagePhotos}
               roster={roster}
               onChangeRoster={setRoster}
@@ -639,10 +645,13 @@ function App() {
               onChangeSignature={handleSignatureChange}
               onUpdateHeritagePhoto={handleUpdateHeritagePhoto}
               onReplaceHeritagePhoto={handleReplaceHeritagePhoto}
+              onRemoveHeritagePhoto={handleRemoveHeritagePhoto}
               onAddHeritagePhotos={handleAddHeritagePhotos}
               heritageProcessing={heritageProcessing}
               onOpenSettings={openSettingsSection}
               onEditLecture={handlePreviewEditLecture}
+              initialTab={previewTab}
+              tabRequest={previewTabRequest}
               suspended={isSettingsOpen}
               onClose={() => setIsPreviewOpen(false)}
             />
@@ -658,15 +667,8 @@ function App() {
               focusSection={settingsFocus}
               roleLists={roleLists}
               onChangeRoleLists={setRoleLists}
-              photos={heritagePhotos}
-              processing={heritageProcessing}
-              onAddFiles={handleAddHeritagePhotos}
-              onUpdatePhoto={handleUpdateHeritagePhoto}
-              onRemovePhoto={handleRemoveHeritagePhoto}
-              onClearPhotos={handleClearHeritagePhotos}
               auth={auth}
-              customSignature={customSignature}
-              onChangeSignature={handleSignatureChange}
+              onOpenDocumentTab={openDocumentTab}
               onClose={closeSettings}
             />
           )}

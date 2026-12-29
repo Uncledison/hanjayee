@@ -1,5 +1,5 @@
 import { format, parseISO } from 'date-fns';
-import { DEFAULT_PLAN_TEXT, resolvePlanSettings, resolveSubmissionDate } from './reportSettings.js';
+import { resolvePlanSettings, resolveSubmissionDate } from './reportSettings.js';
 import { INSTRUCTORS, formatRoleCaption } from './studentRoles.js';
 import { normalizeRoster } from './rosterStorage.js';
 import { dataUrlToBytes, loadCustomSignature } from './signatureProcessor.js';
@@ -1439,12 +1439,14 @@ const TABLE_FONT_SCALE = 0.9;
 const TABLE_LINE_HEIGHT = Math.round(LINE_HEIGHT * TABLE_FONT_SCALE); // 1440
 const TABLE_ROW_OPTIONS = { fontScale: TABLE_FONT_SCALE, lineHeight: TABLE_LINE_HEIGHT };
 
-// 2부 계획서 표 — 원본 5열 비율(전수교육 세부계획 / 월 / 세부계획 3열)을 본문 폭 42520 에 맞춘 너비
-//   · 4번째(서명) 열은 원본과 같은 12494(w4) — 14pt 「한 자 이 (서명)」이 한컴 한글·rhwp 모두에서
-//     줄바꿈 없이 한 줄로 들어가게(셀 안쪽 12494−282−600=11612 > 글자 폭 약 10000).
-//   · 세부계획 3열 합(PLAN_TEXT_WIDTH 30610)은 그대로 — 2·3번째 열(「가 곡」「보유자명/전승교육사명」)에서
-//     뺀 폭만 서명 열로 옮겼다(9058+9058+12494 = 10204+10204+10202).
-const PLAN_COL_WIDTHS = [6630, 5280, 9058, 9058, 12494];
+// 2부 계획서 표 — 5열(전수교육 세부계획 / 기간 / 세부계획 3열)을 본문 폭 42520 에 맞춘 너비
+//   · 4번째(서명) 열은 원본과 같은 12494(w4) · 표 오른쪽 끝(전체 폭 42520)도 그대로라
+//     14pt 「한 자 이 (서명)」의 오른쪽 끝 위치와 서명 그림 좌표(46301 / 12310)는 바뀌지 않는다.
+//     (셀 안쪽 12494−282−600=11612 > 글자 폭 약 10000 → 한 줄)
+//   · 안 A(연중 1행 + 특별 일정 행)에서는 기간 칸에 「연중 (1~12월)」·「5월 ~ 11월」이 들어가므로
+//     2번째(기간) 열을 5280 → 8000 으로 넓혔다(한 줄에 들어가게: 8000−282−600=7118 > 「연중 (1~12월)」 6710).
+//     늘린 2720 은 세부계획 2·3번째 열에서만 줄였다(9058 → 7698) — 서명 열(w4)과 표 전체 폭은 그대로.
+const PLAN_COL_WIDTHS = [6630, 8000, 7698, 7698, 12494];
 const PLAN_TEXT_WIDTH = PLAN_COL_WIDTHS[2] + PLAN_COL_WIDTHS[3] + PLAN_COL_WIDTHS[4];
 const PLAN_INFO_COL2_WIDTH = PLAN_COL_WIDTHS[0] + PLAN_COL_WIDTHS[1];
 const PLAN_TABLE_WIDTH = PLAN_COL_WIDTHS.reduce((sum, w) => sum + w, 0);
@@ -1453,19 +1455,6 @@ const PLAN_TABLE_HEADERS = {
     info: ['무형유산', '명    칭'],
     owner: ['보유자명/', '전승교육사명'],
     detail: '전수교육\n세부계획',
-};
-
-const groupConsecutiveMonths = (months) => {
-    const groups = [];
-    months.forEach((text, index) => {
-        const last = groups[groups.length - 1];
-        if (last && last.text === text) {
-            last.count += 1;
-        } else {
-            groups.push({ start: index, count: 1, text });
-        }
-    });
-    return groups;
 };
 
 // ---------------------------------------------------------------------------
@@ -1718,47 +1707,52 @@ const PLAN_TITLE_VERTSIZE = 1600; // 제목 16pt 굵게 (charPr 2)
 const PLAN_TITLE_SPACING = 960; // 160% 줄간격
 const PLAN_TITLE_LINE_HEIGHT = PLAN_TITLE_VERTSIZE + PLAN_TITLE_SPACING; // 2560
 
+// planRows — 안 A 계획표의 행 목록 [{ id, kind, period, content }] (reportSettings.buildPlanRows)
+//   · 맨 위 행은 「연중 (1~12월)」 공통 계획 1행, 그 아래 특별 일정이 각각 1행
+//   · 내용이 하나도 없으면 빈 행 1개를 두어 표 양식(왼쪽 세로 머리글 + 기간·세부계획 칸)을 유지한다
+//   · 미리보기(PlanPage)와 .hwpx(buildPlanTableXml)가 이 모델 하나를 같이 써서 행·줄바꿈·높이가 1:1 이다
 export const getPlanLayoutModel = (
-    months = [],
+    planRows = [],
     { planYear = null, reportDate = null, heritageTitle = '가 곡' } = {}
 ) => {
     const [, w1] = PLAN_COL_WIDTHS;
     const planCellIndent = PLAN_TEXT_INDENT * 2;
 
-    // ── 월별 행 높이 ── 병합 구간(예: 1~3월, 4~8월, 11~12월)은 오른쪽 세부계획 칸 내용에 필요한
-    // 총 높이를 구간의 월 수(rowSpan)로 똑같이 나눠 모든 월 행에 같은 높이를 준다.
-    const monthRowOptions = {
-        fontScale: 1,
-        lineHeight: PLAN_BODY_LINE_HEIGHT,
-        marginX: PLAN_CELL_MARGIN_X,
-        indent: planCellIndent,
-    };
-    const baseMonthH = calcRowHeight(['12월'], [w1], monthRowOptions);
-    const groups = groupConsecutiveMonths(months).map((group) => {
-        const lines = splitByLineStarts(
-            group.text,
-            getLineStarts(group.text, PLAN_TEXT_WIDTH - planCellIndent, 1, PLAN_CELL_MARGIN_X)
+    // ── 세부계획 행 높이 ── 행마다 왼쪽 기간 칸(2열)과 오른쪽 세부계획 칸(3~5열 병합) 중 더 긴 줄 수로 높이를 정한다.
+    const sourceRows =
+        Array.isArray(planRows) && planRows.length > 0
+            ? planRows
+            : [{ id: 'empty', kind: 'empty', period: '', content: '' }];
+    const rows = sourceRows.map((row, index) => {
+        const periodText = String((row && row.period) ?? '');
+        const contentText = String((row && row.content) ?? '');
+        const periodLines = splitByLineStarts(
+            periodText,
+            getLineStarts(periodText, w1 - planCellIndent, 1, PLAN_CELL_MARGIN_X)
         );
-        const textH = Math.max(
+        const contentLines = splitByLineStarts(
+            contentText,
+            getLineStarts(contentText, PLAN_TEXT_WIDTH - planCellIndent, 1, PLAN_CELL_MARGIN_X)
+        );
+        const lineCount = Math.max(1, periodLines.length, contentLines.length);
+        const height = Math.max(
             MIN_ROW_HEIGHT,
-            lines.length * PLAN_BODY_LINE_HEIGHT + PLAN_CELL_MARGIN_Y * 2 + ROW_PADDING_Y
+            lineCount * PLAN_BODY_LINE_HEIGHT + PLAN_CELL_MARGIN_Y * 2 + ROW_PADDING_Y
         );
-        const totalH = Math.max(textH, group.count * baseMonthH);
         return {
-            start: group.start,
-            count: group.count,
-            text: group.text,
-            lines,
-            textH,
-            totalH,
-            perRow: Math.ceil(totalH / group.count),
+            id: (row && row.id) || `plan-row-${index + 1}`,
+            kind: (row && row.kind) || 'special',
+            period: periodText,
+            content: contentText,
+            startMonth: row && row.startMonth,
+            endMonth: row && row.endMonth,
+            periodLines,
+            contentLines,
+            height,
         };
     });
-    const rowHeights = new Array(12).fill(baseMonthH);
-    groups.forEach((group) => {
-        for (let k = 0; k < group.count; k += 1) rowHeights[group.start + k] = group.perRow;
-    });
-    const monthsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
+    const rowHeights = rows.map((row) => row.height);
+    const rowsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
 
     // ── 정보 머리글 행 높이 — 두 줄짜리 11pt(2860) / 10pt(2600) / 서명 칸 중 가장 큰 값 ──
     const infoHeight =
@@ -1841,7 +1835,7 @@ export const getPlanLayoutModel = (
         PLAN_CELL_MARGIN_Y * 2 +
         ROW_PADDING_Y;
 
-    const tableHeight = infoHeight + monthsTotalH + submitHeight;
+    const tableHeight = infoHeight + rowsTotalH + submitHeight;
     const bodyTop = PLAN_PAGE_HU.marginTop + PLAN_PAGE_HU.header;
 
     return {
@@ -1864,7 +1858,7 @@ export const getPlanLayoutModel = (
             colWidths: PLAN_COL_WIDTHS,
             infoHeight,
             rowHeights,
-            monthsTotalH,
+            rowsTotalH,
             submitHeight,
             height: tableHeight,
         },
@@ -1900,14 +1894,14 @@ export const getPlanLayoutModel = (
                 lineHeight: PLAN_HEAD_LINE_HEIGHT,
             },
         },
-        month: { align: 'center', vertsize: PLAN_BODY_VERTSIZE, lineHeight: PLAN_BODY_LINE_HEIGHT },
+        period: { align: 'center', vertsize: PLAN_BODY_VERTSIZE, lineHeight: PLAN_BODY_LINE_HEIGHT },
         bodyText: {
             align: 'justify',
             vertsize: PLAN_BODY_VERTSIZE,
             lineHeight: PLAN_BODY_LINE_HEIGHT,
             letterSpacing: -3, // charPr 9 자간 -3%
         },
-        groups,
+        rows,
         submitParas,
         insets: {
             cellMarginX: PLAN_CELL_MARGIN_X,
@@ -1925,9 +1919,9 @@ export const getPlanLayoutModel = (
     };
 };
 
-// 2부 · {year+1}년 전수교육 계획서 표 (1월~12월 + 하단 제출 문구 행)
-const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, signature = null }) => {
-    const layout = getPlanLayoutModel(months, { planYear, reportDate, heritageTitle });
+// 2부 · {year+1}년 전수교육 계획서 표 — 안 A: 「연중 (1~12월)」 1행 + 특별 일정 행들 + 하단 제출 문구 행
+const buildPlanTableXml = (ids, { heritageTitle, planRows, planYear, reportDate, signature = null }) => {
+    const layout = getPlanLayoutModel(planRows, { planYear, reportDate, heritageTitle });
     const [w0, w1, w2, w3, w4] = PLAN_COL_WIDTHS;
     // hasMargin="1" — 셀마다 지정한 hp:cellMargin(141 · 하단 제출 행 567)을 쓴다(hasMargin="0"이면 표 inMargin 로 떨어진다)
     const planCellMargins = { cellMarginX: PLAN_CELL_MARGIN_X, cellMarginY: PLAN_CELL_MARGIN_Y, hasMargin: true };
@@ -1957,8 +1951,8 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
 
     const infoHeight = layout.table.infoHeight;
     const rowHeights = layout.table.rowHeights;
-    const groups = layout.groups;
-    const monthsTotalH = layout.table.monthsTotalH;
+    const rows = layout.rows;
+    const rowsTotalH = layout.table.rowsTotalH;
     const submitParas = layout.submitParas.map((para) => ({
         text: para.text,
         paraPrIDRef: para.paraPr,
@@ -1969,7 +1963,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
     }));
     const submitHeight = layout.table.submitHeight;
     const tableHeight = layout.table.height;
-    const totalRows = 1 + 12 + 1;
+    const totalRows = 1 + rows.length + 1;
 
     const rowsXml = [];
     // 정보표 머리글 행 (rowAddr 0)
@@ -2035,8 +2029,8 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
         }</hp:tr>`
     );
 
-    const groupAtStart = new Map(groups.map((group) => [group.start, group]));
-    for (let i = 0; i < 12; i += 1) {
+    // 세부계획 행들 — 왼쪽 세로 머리글(1열)은 첫 행에서 모든 세부행(rowSpan)을 덮는다
+    rows.forEach((row, i) => {
         const rowAddr = i + 1;
         const cells = [];
         if (i === 0) {
@@ -2055,20 +2049,21 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                     ],
                     colAddr: 0,
                     rowAddr,
-                    rowSpan: 12,
+                    rowSpan: rows.length,
                     width: w0,
-                    height: monthsTotalH,
+                    height: rowsTotalH,
                     borderFillIDRef: BF_IDS.PLAN_LEFT,
                     ...planCellMargins,
                 })
             );
         }
+        // 2열 — 기간 (「연중 (1~12월)」 · 「5월 ~ 11월」 · 「11월」)
         cells.push(
             buildRichCellXml({
                 pIds: [ids.nextPid()],
                 paragraphs: [
                     {
-                        text: `${i + 1}월`,
+                        text: row.period,
                         paraPrIDRef: PLAN_PARA_CENTER,
                         charPrIDRef: 0,
                         vertsize: PLAN_BODY_VERTSIZE,
@@ -2084,35 +2079,32 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
                 ...planCellMargins,
             })
         );
-        const group = groupAtStart.get(i);
-        if (group) {
-            const groupHeight = rowHeights.slice(i, i + group.count).reduce((sum, h) => sum + h, 0);
-            cells.push(
-                buildRichCellXml({
-                    pIds: [ids.nextPid()],
-                    paragraphs: [
-                        {
-                            text: group.text,
-                            paraPrIDRef: PLAN_PARA_BODY,
-                            charPrIDRef: CHAR_PLAN_BODY,
-                            vertsize: PLAN_BODY_VERTSIZE,
-                            lineHeight: PLAN_BODY_LINE_HEIGHT,
-                            indent: planIndent,
-                        },
-                    ],
-                    colAddr: 2,
-                    rowAddr,
-                    colSpan: 3,
-                    rowSpan: group.count,
-                    width: PLAN_TEXT_WIDTH,
-                    height: groupHeight,
-                    borderFillIDRef: BF_IDS.PLAN_RIGHT,
-                    ...planCellMargins,
-                })
-            );
-        }
+        // 3~5열 병합 — 세부계획 내용
+        cells.push(
+            buildRichCellXml({
+                pIds: [ids.nextPid()],
+                paragraphs: [
+                    {
+                        text: row.content,
+                        paraPrIDRef: PLAN_PARA_BODY,
+                        charPrIDRef: CHAR_PLAN_BODY,
+                        vertsize: PLAN_BODY_VERTSIZE,
+                        lineHeight: PLAN_BODY_LINE_HEIGHT,
+                        indent: planIndent,
+                    },
+                ],
+                colAddr: 2,
+                rowAddr,
+                colSpan: 3,
+                rowSpan: 1,
+                width: PLAN_TEXT_WIDTH,
+                height: rowHeights[i],
+                borderFillIDRef: BF_IDS.PLAN_RIGHT,
+                ...planCellMargins,
+            })
+        );
         rowsXml.push(`<hp:tr>${cells.join('')}</hp:tr>`);
-    }
+    });
 
     // 마지막 행 — 전체 5열 병합 셀 (좌·우·하단 테두리 포함)
     rowsXml.push(
@@ -2120,7 +2112,7 @@ const buildPlanTableXml = (ids, { heritageTitle, months, planYear, reportDate, s
             pIds: submitParas.map(() => ids.nextPid()),
             paragraphs: submitParas,
             colAddr: 0,
-            rowAddr: 13,
+            rowAddr: 1 + rows.length,
             colSpan: 5,
             rowSpan: 1,
             width: PLAN_TABLE_WIDTH,
@@ -2492,7 +2484,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const planTitle = `대전광역시 무형유산 ${nextYear}년 전수교육 계획서`;
     const planTable = buildPlanTableXml(ids, {
         heritageTitle,
-        months: plan.months,
+        planRows: plan.rows,
         planYear: nextYear,
         reportDate,
         signature,
@@ -2527,7 +2519,7 @@ export const generateHwpxDocument = async (lectures, options = {}) => {
     const previewText =
         `${title}\r\n${previewLines.join('\r\n')}\r\n` +
         `\r\n[${nextYear}년 전수교육 계획서]\r\n` +
-        plan.months.map((_, i) => `${i + 1}월`).join(', ') +
+        plan.rows.map((row) => `${row.period} | ${String(row.content).replace(/\n/g, ' ')}`).join('\r\n') +
         `\r\n제출일 ${formatKoreanDate(reportDate)}\r\n`;
 
     return assembleHwpxBlob({ title, sectionXml, binDataEntries, photoManifestItems, previewText });

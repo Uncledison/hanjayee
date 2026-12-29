@@ -1,14 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     X,
-    ImagePlus,
-    Trash2,
     SlidersHorizontal,
-    Info,
-    Crop,
     ChevronDown,
     ScanFace,
-    Sparkles,
     UserPlus,
     Loader2,
     AlertCircle,
@@ -17,29 +12,18 @@ import {
     Download,
     Upload,
     FileDown,
-    Search,
+    FileText,
 } from 'lucide-react';
 import {
     DEFAULT_PART2_TITLE,
     DEFAULT_PART3_TITLE,
-    DEFAULT_PLAN_SCHEDULE,
-    DEFAULT_PLAN_TEXT,
     DEFAULT_SUBMISSION_DATE,
     DEFAULT_ORGANIZATION_NAME,
     formatSubmissionDate,
     isValidEmail,
     resolvePartTitles,
 } from '../utils/reportSettings';
-import {
-    BANK_NAMES,
-    CHANGE_TYPES,
-    MEMBER_ROLES,
-    createChange,
-    createMember,
-    defaultTargetYear,
-    exportRosterJson,
-    importRosterJson,
-} from '../utils/rosterStorage';
+import { defaultTargetYear, exportRosterJson, importRosterJson } from '../utils/rosterStorage';
 import { downloadRosterHwpxFile } from '../utils/hwpxGenerator';
 import {
     ROLE_GROUPS,
@@ -55,13 +39,8 @@ import {
     setRoleTransition,
     sortKorean,
 } from '../utils/studentRoles';
-import { asTypedFile, dragHasFiles, isHeritageImageFile, monthLabelOf } from '../utils/heritagePhotos';
-import { buildAutoCaptionForName, dateSourceBadgeText } from '../utils/heritagePhotoIntake';
-import PhotoCropModal from './PhotoCropModal';
 import RosterVaultPanel from './RosterVaultPanel';
 import AuthAccessPanel from './AuthAccessPanel';
-import SignatureSettingsSection from './SignatureSettingsSection';
-import PostcodeSearchModal from './PostcodeSearchModal';
 import {
     FACE_MODEL_LOAD_ERROR,
     FACE_NOT_FOUND_ERROR,
@@ -72,22 +51,24 @@ import {
     listFaceProfiles,
     loadDrawableImage,
     loadFaceModels,
-    matchFaceDescriptor,
     removeFaceProfile,
 } from '../utils/faceTools';
 
-// 은행명 입력 제안 목록(BANK_NAMES)은 rosterStorage.js 에서 함께 쓴다 — <input list>
-const BANK_LIST_ID = 'hanjayee-bank-list';
-
 // 「미리보기」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
+//   · 명단·변경 / 전승사진 / 서명 / 전수교육계획 편집은 「문서 작성」 탭으로 옮겼다(설정에는 금고·계정·권한만)
 const FOCUS_SELECTORS = {
     vault: '[data-vault-panel]',
-    roster: '[data-roster-section]',
-    signature: '[data-signature-section]',
     submission: '[data-submission-date-section]',
     contact: '[data-contact-section]',
     organization: '[data-organization-section]',
 };
+
+// 「문서 작성」 모달에서 바로 여는 편집 탭 — 설정의 「문서 작성 탭에서 바로 편집」 카드 버튼
+const DOC_TABS = [
+    { key: 'report', label: '실적·계획', note: '계획서(연중 공통·특별 일정)·서명' },
+    { key: 'photos', label: '사진 통합', note: '전승사진·캡션' },
+    { key: 'roster', label: '명단·변경', note: '구성원·변경 명단' },
+];
 
 const SettingsModal = ({
     settings,
@@ -98,76 +79,29 @@ const SettingsModal = ({
     focusVault = false,
     roleLists,
     onChangeRoleLists,
-    photos,
-    processing,
-    onAddFiles,
-    onUpdatePhoto,
-    onRemovePhoto,
-    onClearPhotos,
     auth,
-    customSignature = '',
-    onChangeSignature,
     focusSection = null,
+    onOpenDocumentTab,
     onClose,
 }) => {
-    const fileInputRef = useRef(null);
     const titles = resolvePartTitles(settings);
     const nextPlanYear = defaultTargetYear();
     // 고정 제출 날짜 — 접속한 날 날짜로 바뀌지 않는다
     const submissionDate = settings.submissionDate ?? DEFAULT_SUBMISSION_DATE;
     const submissionDateLabel = formatSubmissionDate(settings);
 
-    // 명단 암호화 금고 상태 — 잠김이나 확인 중에는 명단 편집 칸을 감춘다
+    // 명단 암호화 금고 상태 — 잠김이나 확인 중에는 금고 안의 백업·한글 출력 버튼을 감춘다
     const vaultStatus = vault ? vault.status : 'none';
     const vaultLocked = vaultStatus === 'locked';
     const rosterLocalMode =
         !vault || vaultStatus === 'none' || vaultStatus === 'unavailable' || vaultStatus === 'checking';
     const rosterEditorVisible = !vault || (vaultStatus !== 'locked' && vaultStatus !== 'checking');
 
-    // 명단(이 기기 전용) — 구성원·변경 항목 편집, JSON 백업, 한글 출력
+    // 금고 백업(JSON 저장/불러오기) · 명단 한글 출력 — 편집 입력란은 「문서 작성 → 명단·변경」 탭에 있다
     const rosterImportRef = useRef(null);
     const [rosterBusy, setRosterBusy] = useState(false);
     const [rosterNotice, setRosterNotice] = useState('');
     const [rosterError, setRosterError] = useState('');
-    const patchRoster = (patch) => onChangeRoster({ ...roster, ...patch });
-    const updateMember = (id, patch) =>
-        patchRoster({ members: roster.members.map((m) => (m.id === id ? { ...m, ...patch } : m)) });
-    const addMember = () => patchRoster({ members: [...roster.members, createMember()] });
-    const removeMember = (id) => patchRoster({ members: roster.members.filter((m) => m.id !== id) });
-    const updateChange = (id, patch) =>
-        patchRoster({ changes: roster.changes.map((c) => (c.id === id ? { ...c, ...patch } : c)) });
-    const addChange = () => patchRoster({ changes: [...roster.changes, createChange()] });
-    const removeChange = (id) => patchRoster({ changes: roster.changes.filter((c) => c.id !== id) });
-
-    // 주소 검색(다음 우편번호) — 어느 입력란을 채울지 { kind: 'member' | 'change', id }
-    const [postcodeTarget, setPostcodeTarget] = useState(null);
-    const [postcodeFocusKey, setPostcodeFocusKey] = useState(null);
-    const applyPostcodeAddress = (kind, id, address) => {
-        if (kind === 'member') updateMember(id, { address });
-        else updateChange(id, { address });
-        setPostcodeFocusKey(`${kind}:${id}`);
-    };
-
-    // 주소를 채운 뒤 그 입력란으로 커서를 옮겨 동·호수를 바로 이어 적게 한다
-    // (상태 반영이 끝난 뒤 실행되도록 effect 에서 — 앞서 넣은 값이 화면에 들어간 다음에 선택 범위를 끝으로 한다)
-    useEffect(() => {
-        if (!postcodeFocusKey) return;
-        const input = document.querySelector(`[data-address-key="${postcodeFocusKey}"]`);
-        if (input && typeof input.focus === 'function') {
-            input.focus();
-            try {
-                input.setSelectionRange(input.value.length, input.value.length);
-            } catch {
-                // 일부 브라우저·입력형식은 선택 범위를 못 옮긴다 — 그대로 계속 입력하면 된다
-            }
-        }
-        setPostcodeFocusKey(null);
-    }, [postcodeFocusKey]);
-
-    const openPostcode = (kind, id) => {
-        setPostcodeTarget({ kind, id });
-    };
-    const closePostcode = () => setPostcodeTarget(null);
 
     const handleRosterExport = () => {
         try {
@@ -318,20 +252,6 @@ const SettingsModal = ({
         setRoleNotice('회원 역할 구분과 시행일별 역할 변경을 기본값으로 되돌렸어요.');
     };
 
-    // 전승사진 드래그 앤 드랍(PC) — 자식 요소를 오갈 때 깜빡이지 않도록 깊이를 센다
-    const dragDepthRef = useRef(0);
-    const [isDragging, setIsDragging] = useState(false);
-    const [dropNotice, setDropNotice] = useState('');
-
-    // 사진 크랍 모달 — 지금 열려 있는 사진 id
-    const [cropPhotoId, setCropPhotoId] = useState(null);
-    const cropPhoto = cropPhotoId ? photos.find((photo) => photo.id === cropPhotoId) || null : null;
-    // 최신 전승사진 목록 — objectURL 을 정리(revoke)하기 전에 «아직 쓰고 있는 주소인지»를 다시 확인한다
-    const photosRef = useRef(photos);
-    useEffect(() => {
-        photosRef.current = photos;
-    }, [photos]);
-
     // 기준 얼굴 프로필 (브라우저 localStorage) · 접힌 섹션이 기본
     const [faceOpen, setFaceOpen] = useState(false);
     const [profiles, setProfiles] = useState(() => listFaceProfiles());
@@ -341,24 +261,14 @@ const SettingsModal = ({
     const [refNotice, setRefNotice] = useState('');
     const refPhotoInputRef = useRef(null);
 
-    // 얼굴로 이름 추천 진행 상태
-    const [suggestBusy, setSuggestBusy] = useState(null); // { done, total } | null
-    const [suggestNotice, setSuggestNotice] = useState('');
-    const [suggestError, setSuggestError] = useState('');
-
     useEffect(() => {
         const onKey = (e) => {
             if (e.key !== 'Escape') return;
-            // 주소 검색 창이 떠 있으면 그것만, 사진 크랍 모달이 떠 있으면 크랍만 닫는다
-            if (postcodeTarget) {
-                setPostcodeTarget(null);
-                return;
-            }
-            if (!cropPhotoId) onClose();
+            onClose();
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [onClose, cropPhotoId, postcodeTarget]);
+    }, [onClose]);
 
     // 목록의 「설정에서 금고 열기」·미리보기의 점검 칩으로 들어왔을 때 해당 영역이 바로 보이도록 스크롤한다
     useEffect(() => {
@@ -367,8 +277,7 @@ const SettingsModal = ({
         const selector = FOCUS_SELECTORS[section] || FOCUS_SELECTORS.vault;
         const panel = document.querySelector(selector);
         if (panel && typeof panel.scrollIntoView === 'function') {
-            // 명단 입력란은 길어서(구성원+변경) 가운데 정렬하면 머리글이 위로 가린다 → 맨 위부터 보이게
-            panel.scrollIntoView({ block: section === 'roster' ? 'start' : 'center' });
+            panel.scrollIntoView({ block: 'center' });
         }
     }, [focusSection, focusVault]);
 
@@ -422,7 +331,7 @@ const SettingsModal = ({
             }
             setProfiles(listFaceProfiles());
             setNewFaceName('');
-            setRefNotice(`‘${name}’ 얼굴을 등록했어요. 이제 ‘얼굴로 이름 추천’을 눌러 보세요.`);
+            setRefNotice(`‘${name}’ 얼굴을 등록했어요. 「문서 작성 → 사진 통합」 탭의 ‘얼굴로 이름 추천’을 눌러 보세요.`);
         } catch (err) {
             setRefError((err && err.message) || FACE_MODEL_LOAD_ERROR);
         } finally {
@@ -434,177 +343,11 @@ const SettingsModal = ({
         setProfiles(removeFaceProfile(id));
         setRefError('');
         setRefNotice('');
-        setSuggestNotice('');
-        setSuggestError('');
     };
 
-    const handleSuggestNames = async () => {
-        if (suggestBusy || profiles.length === 0 || photos.length === 0) return;
-        setSuggestError('');
-        setSuggestNotice('');
-        setSuggestBusy({ done: 0, total: photos.length });
-        try {
-            await loadFaceModels();
-            let matched = 0;
-            for (let i = 0; i < photos.length; i += 1) {
-                const photo = photos[i];
-                try {
-                    const face = await detectLargestFace(photo.originalUrl || photo.previewUrl, {
-                        withDescriptors: true,
-                    });
-                    if (face && face.descriptor) {
-                        const hit = matchFaceDescriptor(face.descriptor, profiles);
-                        if (hit) {
-                            onUpdatePhoto(photo.id, {
-                                caption: hit.profile.name,
-                                captionSuggested: true,
-                            });
-                            matched += 1;
-                        }
-                    }
-                } catch (err) {
-                    console.warn('얼굴 추천 중 사진을 건너뜁니다:', photo && photo.caption, err);
-                }
-                setSuggestBusy({ done: i + 1, total: photos.length });
-            }
-            if (matched > 0) {
-                setSuggestNotice(
-                    `${matched}장의 이름을 추천했어요. 사진 옆 ‘추천’ 표시를 보고 한 번 확인해 주세요.`
-                );
-            } else {
-                setSuggestNotice('등록한 얼굴과 맞는 사진을 찾지 못했어요.');
-            }
-        } catch (err) {
-            setSuggestError((err && err.message) || FACE_MODEL_LOAD_ERROR);
-        } finally {
-            setSuggestBusy(null);
-        }
+    const openDocumentTab = (tab) => {
+        if (onOpenDocumentTab) onOpenDocumentTab(tab);
     };
-
-    // 크랍 결과 반영 — 처음 자를 때의 원본(자르기 전) 주소를 남겨 언제든 다시 크랍할 수 있게 한다
-    //
-    // [버그 수정 · 2차 재크랍] 첫 크랍 때 옛 previewUrl 을 그대로 new originalUrl 로 남기면서
-    // 1.5초 뒤 URL.revokeObjectURL 로 지워 버려, 두 번째 크랍이 원본을 불러오지 못하던 문제를 고친다.
-    //   → 이번 크랍 뒤에도 «어떤 사진이든» previewUrl 또는 originalUrl 로 쓰고 있는 주소는 절대 지우지 않는다.
-    //   → 정리도 바로 하지 않고, 잠시 뒤 최신 photosRef 기준으로 «정말 아무도 안 쓰는» 주소만 지운다.
-    const handleCropApply = (photo, result) => {
-        const keptOriginalUrl = photo.originalUrl || photo.previewUrl;
-        const patch = {
-            blob: result.blob,
-            previewUrl: result.previewUrl,
-            width: result.width,
-            height: result.height,
-            crop: result.crop,
-        };
-        if (!photo.originalUrl) {
-            patch.originalUrl = photo.previewUrl;
-            patch.originalWidth = result.sourceWidth;
-            patch.originalHeight = result.sourceHeight;
-        }
-        const staleUrl = photo.previewUrl;
-        const canRevoke =
-            !!staleUrl &&
-            staleUrl !== result.previewUrl &&
-            staleUrl !== keptOriginalUrl &&
-            !photosRef.current.some(
-                (p) => p.id !== photo.id && (p.previewUrl === staleUrl || p.originalUrl === staleUrl)
-            );
-        if (canRevoke) {
-            window.setTimeout(() => {
-                const stillInUse = photosRef.current.some(
-                    (p) => p.previewUrl === staleUrl || p.originalUrl === staleUrl
-                );
-                if (!stillInUse) URL.revokeObjectURL(staleUrl);
-            }, 1500);
-        }
-        onUpdatePhoto(photo.id, patch);
-    };
-
-    // 모달이 열려 있는 동안 전승사진 영역 밖에 사진을 잘못 놓아도
-    // 브라우저가 이미지 파일로 이동하지 않게 막는다.
-    useEffect(() => {
-        const blockFileDrop = (e) => {
-            if (dragHasFiles(e)) e.preventDefault();
-            if (e.type === 'drop') {
-                dragDepthRef.current = 0;
-                setIsDragging(false);
-            }
-        };
-        window.addEventListener('dragover', blockFileDrop);
-        window.addEventListener('drop', blockFileDrop);
-        return () => {
-            window.removeEventListener('dragover', blockFileDrop);
-            window.removeEventListener('drop', blockFileDrop);
-        };
-    }, []);
-
-    // photos 는 이미 날짜순 정렬 상태 — 월별로 묶어서 보여준다
-    const monthGroups = useMemo(() => {
-        const groups = [];
-        const index = new Map();
-        photos.forEach((photo) => {
-            const month = monthLabelOf(photo.date) || '날짜 없음';
-            if (!index.has(month)) {
-                index.set(month, groups.length);
-                groups.push({ month, items: [] });
-            }
-            groups[index.get(month)].items.push(photo);
-        });
-        return groups;
-    }, [photos]);
-
-    const handleFileChange = (e) => {
-        const files = Array.from(e.target.files || []);
-        e.target.value = '';
-        if (files.length > 0) {
-            setDropNotice('');
-            onAddFiles(files);
-        }
-    };
-
-    const handleDragEnter = (e) => {
-        if (!dragHasFiles(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepthRef.current += 1;
-        if (!isDragging) setIsDragging(true);
-    };
-
-    const handleDragOver = (e) => {
-        if (!dragHasFiles(e)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-        if (!isDragging) setIsDragging(true);
-    };
-
-    const handleDragLeave = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-        if (dragDepthRef.current === 0) setIsDragging(false);
-    };
-
-    const handleDrop = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        dragDepthRef.current = 0;
-        setIsDragging(false);
-        const dropped = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-        if (dropped.length === 0) return;
-        const images = dropped.filter(isHeritageImageFile).map(asTypedFile);
-        const skipped = dropped.length - images.length;
-        if (images.length > 0) onAddFiles(images);
-        if (skipped > 0 && images.length > 0) {
-            setDropNotice(`사진 ${images.length}장을 추가했어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`);
-        } else if (skipped > 0) {
-            setDropNotice(`이미지 파일만 추가할 수 있어요. 이미지가 아닌 파일 ${skipped}개는 건너뛰었습니다.`);
-        } else {
-            setDropNotice('');
-        }
-    };
-
-    const openPicker = () => fileInputRef.current?.click();
 
     return (
         <>
@@ -623,7 +366,7 @@ const SettingsModal = ({
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 pt-4 pb-3 shrink-0 border-b border-slate-100">
                     <div className="flex items-center gap-2">
-                        <SlidersHorizontal size={17} className="text-indigo-500" strokeWidth={1.8} />
+                        <SlidersHorizontal size={17} className="text-[#1E3552]" strokeWidth={1.8} />
                         <h3 className="text-base font-bold text-slate-800">내 계정 · 단체 설정</h3>
                     </div>
                     <button
@@ -637,6 +380,44 @@ const SettingsModal = ({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar px-4 py-4 space-y-6">
+                    {/* 문서 작성 탭 안내 — 명단·변경 / 전승사진 / 서명 / 전수교육계획 편집은 「문서 작성」 모달의 각 탭에서 */}
+                    <section
+                        data-settings-doc-shortcut
+                        className="rounded-2xl border border-[#1E3552]/12 bg-[#F8F4EE] px-3 py-3"
+                    >
+                        <div className="flex items-start gap-2">
+                            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#1E3552] text-white shrink-0">
+                                <FileText size={15} />
+                            </span>
+                            <div className="min-w-0">
+                                <h4 className="text-[12.5px] font-bold text-[#1C2B3A] leading-tight">
+                                    문서 작성 탭에서 바로 편집
+                                </h4>
+                                <p className="mt-1 text-[11px] leading-relaxed text-[#68798A]">
+                                    명단·변경, 전승사진, 서명, 전수교육계획은 「문서 작성」 모달의 각 탭에서 바로
+                                    고칩니다. 아래 버튼을 누르면 설정을 닫고 그 탭이 열립니다.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                            {DOC_TABS.map((tab) => (
+                                <button
+                                    key={tab.key}
+                                    type="button"
+                                    data-settings-open-tab={tab.key}
+                                    onClick={() => openDocumentTab(tab.key)}
+                                    className="rounded-xl border border-[#1E3552]/15 bg-white hover:bg-[#EEF2F7] text-[12px] font-bold text-[#1E3552] py-2 px-1.5 transition-colors active:scale-[0.98]"
+                                >
+                                    {tab.label}
+                                </button>
+                            ))}
+                        </div>
+                        <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8393A2]">
+                            실적·계획 — {nextPlanYear}년 계획서(연중 공통·특별 일정)·서명 · 사진 통합 — 전승사진 ·
+                            명단·변경 — 구성원·변경 명단
+                        </p>
+                    </section>
+
                     {/* 단체 배지 이름 — 헤더의 전수노트 옆에 보이는 이름 */}
                     <section data-organization-section>
                         <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">단체 배지 이름</h4>
@@ -689,12 +470,6 @@ const SettingsModal = ({
                             자동으로 붙여 보내는 서버는 <span className="font-semibold text-slate-500">2차 예정</span>입니다.
                         </p>
                     </section>
-
-                    {/* 보유자 서명 이미지 — 배경 투명·여백 정리 → 계획서 글 뒤로 */}
-                    <SignatureSettingsSection
-                        customSignature={customSignature}
-                        onChangeSignature={onChangeSignature || (() => {})}
-                    />
 
                     {/* 제출 날짜 — 접속한 날짜로 바뀌지 않는 고정 제출일 */}
                     <section data-submission-date-section>
@@ -761,55 +536,11 @@ const SettingsModal = ({
                         </p>
                     </section>
 
-                    {/* 내년도 전수교육 계획서 문구 */}
-                    <section data-plan-section>
-                        <h4 className="text-xs font-bold text-slate-500 tracking-wide mb-2.5">
-                            내년도 전수교육 계획서 문구{' '}
-                            <span className="font-normal text-slate-400">· {nextPlanYear}년</span>
-                        </h4>
-                        <div className="space-y-3">
-                            <div>
-                                <label htmlFor="plan-schedule" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                                    공통 일정
-                                </label>
-                                <input
-                                    id="plan-schedule"
-                                    data-plan-schedule
-                                    aria-label="공통 일정"
-                                    type="text"
-                                    value={settings.planScheduleText ?? DEFAULT_PLAN_SCHEDULE}
-                                    placeholder={DEFAULT_PLAN_SCHEDULE}
-                                    onChange={(e) => onChangeSettings({ planScheduleText: e.target.value })}
-                                    className="block w-full text-sm font-medium !py-2.5 !px-3"
-                                />
-                            </div>
-                            <div>
-                                <label htmlFor="plan-default-text" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                                    월별 기본 문구
-                                </label>
-                                <textarea
-                                    id="plan-default-text"
-                                    data-plan-text
-                                    aria-label="월별 기본 문구"
-                                    rows={6}
-                                    value={settings.planDefaultText ?? DEFAULT_PLAN_TEXT}
-                                    placeholder={DEFAULT_PLAN_TEXT}
-                                    onChange={(e) => onChangeSettings({ planDefaultText: e.target.value })}
-                                    className="block w-full text-sm font-medium !py-2.5 !px-3 leading-relaxed"
-                                />
-                            </div>
-                        </div>
-                        <p className="mt-2.5 text-[11px] leading-relaxed text-slate-400">
-                            ‘공통 일정’은 기본 문구의 ‘교육일정 :’ 줄에 들어가고, 1월~12월 계획서 표에 그대로 인쇄됩니다.
-                            비워 두면 기본 문구로 나옵니다.
-                        </p>
-                    </section>
-
-                    {/* 보유자·전수장학생 명단 — 암호화 금고(비밀번호) 또는 이 기기 전용 */}
+                    {/* 금고(암호화) · 백업/복원 · 명단 한글 출력 — 명단 입력란은 「문서 작성 → 명단·변경」 탭에 있다 */}
                     <section data-roster-section>
                         <div className="flex items-center justify-between mb-1 gap-2">
                             <h4 className="text-xs font-bold text-slate-500 tracking-wide">
-                                보유자·전수장학생 명단{' '}
+                                명단 금고 · 백업{' '}
                                 <span className="font-normal text-slate-400">
                                     {rosterLocalMode ? '(이 기기 전용)' : '(암호화 금고)'}
                                 </span>
@@ -830,327 +561,18 @@ const SettingsModal = ({
                                 ? '주민번호·계좌는 서버에 전송되지 않고 이 기기에만 저장됩니다. 금고 비밀번호를 정하면 암호화해서 다른 기기와 함께 쓸 수 있어요.'
                                 : '명단은 이 브라우저에서 비밀번호로 암호화한 뒤에만 서버에 저장됩니다. 서버에는 읽을 수 없는 암호문만 있습니다.'}
                         </p>
-                        <datalist id={BANK_LIST_ID}>
-                            {BANK_NAMES.map((bank) => (
-                                <option key={bank} value={bank} />
-                            ))}
-                        </datalist>
 
                         {/* 암호화 금고 — 상태 표시 · 처음 설정 · 잠금 해제 · 잠그기 · 비밀번호 변경 */}
                         <RosterVaultPanel vault={vault} roster={roster} />
 
                         {!rosterEditorVisible && (
                             <p data-roster-locked-notice className="text-[11px] leading-relaxed text-slate-400 mb-2">
-                                금고를 열면 명단 입력 칸과 ‘명단 한글 출력’ 버튼이 여기에 나타납니다.
+                                금고를 열면 JSON 백업과 ‘명단 한글 출력’ 버튼이 여기에 나타납니다.
                             </p>
                         )}
 
                         {rosterEditorVisible && (
                         <>
-                        <div className="grid grid-cols-2 gap-2 mb-3">
-                            <div>
-                                <label htmlFor="roster-year" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                                    대상 연도
-                                </label>
-                                <input
-                                    id="roster-year"
-                                    data-roster-year
-                                    aria-label="대상 연도"
-                                    type="number"
-                                    inputMode="numeric"
-                                    value={roster.targetYear ?? ''}
-                                    placeholder={String(nextPlanYear)}
-                                    onChange={(e) =>
-                                        patchRoster({ targetYear: e.target.value === '' ? '' : Number(e.target.value) })
-                                    }
-                                    className="block w-full text-sm font-medium !py-2 !px-3"
-                                />
-                            </div>
-                            <div>
-                                <label htmlFor="roster-heritage" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                                    종목명
-                                </label>
-                                <input
-                                    id="roster-heritage"
-                                    data-roster-heritage
-                                    aria-label="종목명"
-                                    type="text"
-                                    value={roster.heritageTitle}
-                                    placeholder="가 곡"
-                                    onChange={(e) => patchRoster({ heritageTitle: e.target.value })}
-                                    className="block w-full text-sm font-medium !py-2 !px-3"
-                                />
-                            </div>
-                        </div>
-
-                        {/* 구성원 — 구성원은 아래로 쌓이므로 「구성원 추가」 버튼은 목록 맨 아래에 둔다 */}
-                        <div className="flex items-center justify-between mb-1.5">
-                            <span className="text-xs font-bold text-slate-600">구성원</span>
-                            <span data-roster-members-count className="text-[11px] font-semibold text-slate-400">
-                                {roster.members.length}명
-                            </span>
-                        </div>
-                        {roster.members.length === 0 ? (
-                            <p data-roster-members-empty className="text-[11px] text-slate-400 mb-2">
-                                아직 입력한 구성원이 없어요. 아래 ‘구성원 추가’를 눌러 이름을 넣어 주세요.
-                            </p>
-                        ) : (
-                            <div className="space-y-2 mb-2" data-roster-members>
-                                {roster.members.map((member) => (
-                                    <div
-                                        key={member.id}
-                                        data-roster-member
-                                        className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
-                                    >
-                                        <div className="flex items-center gap-1.5">
-                                            <select
-                                                aria-label="구분"
-                                                data-roster-role
-                                                value={member.role}
-                                                onChange={(e) => updateMember(member.id, { role: e.target.value })}
-                                                className="text-xs font-semibold !py-1.5 !px-2 w-[6.5rem] shrink-0"
-                                            >
-                                                {MEMBER_ROLES.map((role) => (
-                                                    <option key={role} value={role}>
-                                                        {role}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <input
-                                                type="text"
-                                                aria-label="성명"
-                                                data-roster-name
-                                                placeholder="성명"
-                                                value={member.name}
-                                                onChange={(e) => updateMember(member.id, { name: e.target.value })}
-                                                className="flex-1 min-w-0 text-xs font-semibold text-slate-800 !py-1.5 !px-2"
-                                            />
-                                            <button
-                                                type="button"
-                                                data-roster-remove
-                                                aria-label={`${member.name || '구성원'} 삭제`}
-                                                onClick={() => removeMember(member.id)}
-                                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <input
-                                                type="text"
-                                                aria-label="주소"
-                                                data-roster-address
-                                                data-address-key={`member:${member.id}`}
-                                                placeholder="주소 (직접 입력하거나 주소 검색)"
-                                                value={member.address}
-                                                onChange={(e) => updateMember(member.id, { address: e.target.value })}
-                                                className="flex-1 min-w-0 text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <button
-                                                type="button"
-                                                data-roster-address-search
-                                                onClick={() => openPostcode('member', member.id)}
-                                                className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1.5 rounded-lg transition-colors"
-                                            >
-                                                <Search size={12} strokeWidth={2.2} /> 주소 검색
-                                            </button>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            <input
-                                                type="text"
-                                                aria-label="주민번호"
-                                                data-roster-rrn
-                                                placeholder="주민번호"
-                                                value={member.rrn}
-                                                onChange={(e) => updateMember(member.id, { rrn: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="은행명"
-                                                data-roster-bank-name
-                                                list={BANK_LIST_ID}
-                                                placeholder="은행명 (예: 국민은행)"
-                                                value={member.bankName ?? ''}
-                                                onChange={(e) => updateMember(member.id, { bankName: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="계좌번호"
-                                                data-roster-bank
-                                                placeholder="계좌번호"
-                                                value={member.bankAccount}
-                                                onChange={(e) => updateMember(member.id, { bankAccount: e.target.value })}
-                                                className="block w-full col-span-2 text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="기예능"
-                                                data-roster-skill
-                                                placeholder="기예능 (예: 48개월)"
-                                                value={member.skill}
-                                                onChange={(e) => updateMember(member.id, { skill: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="직업"
-                                                data-roster-job
-                                                placeholder="직업"
-                                                value={member.job}
-                                                onChange={(e) => updateMember(member.id, { job: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                        <button
-                            type="button"
-                            data-roster-add-member
-                            onClick={addMember}
-                            className="mb-1 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-700 py-2.5 transition-colors"
-                        >
-                            <Plus size={14} strokeWidth={2.2} /> 구성원 추가
-                        </button>
-
-                        {/* 변경 및 신규 — 추가 버튼은 목록 맨 아래 */}
-                        <div className="flex items-center justify-between mb-1.5 mt-3">
-                            <span className="text-xs font-bold text-slate-600">변경 및 신규</span>
-                            <span data-roster-changes-count className="text-[11px] font-semibold text-slate-400">
-                                {roster.changes.length}건
-                            </span>
-                        </div>
-                        {roster.changes.length === 0 ? (
-                            <p data-roster-changes-empty className="text-[11px] text-slate-400 mb-2">
-                                신규·변경된 전수장학생이 있을 때만 추가하면 명단 아래에 인쇄됩니다.
-                            </p>
-                        ) : (
-                            <div className="space-y-2 mb-2" data-roster-changes>
-                                {roster.changes.map((change) => (
-                                    <div
-                                        key={change.id}
-                                        data-roster-change
-                                        className="rounded-2xl border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5"
-                                    >
-                                        <div className="flex items-center gap-1.5">
-                                            <select
-                                                aria-label="변경 구분"
-                                                data-change-type
-                                                value={change.changeType}
-                                                onChange={(e) => updateChange(change.id, { changeType: e.target.value })}
-                                                className="text-xs font-semibold !py-1.5 !px-2 w-[5.2rem] shrink-0"
-                                            >
-                                                {CHANGE_TYPES.map((type) => (
-                                                    <option key={type} value={type}>
-                                                        {type}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                            <input
-                                                type="text"
-                                                aria-label="성명"
-                                                data-change-name
-                                                placeholder="성명"
-                                                value={change.name}
-                                                onChange={(e) => updateChange(change.id, { name: e.target.value })}
-                                                className="flex-1 min-w-0 text-xs font-semibold text-slate-800 !py-1.5 !px-2"
-                                            />
-                                            <button
-                                                type="button"
-                                                data-change-remove
-                                                aria-label={`${change.name || '변경 항목'} 삭제`}
-                                                onClick={() => removeChange(change.id)}
-                                                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
-                                        </div>
-                                        <div className="flex items-center gap-1.5">
-                                            <input
-                                                type="text"
-                                                aria-label="주소"
-                                                data-change-address
-                                                data-address-key={`change:${change.id}`}
-                                                placeholder="주소 (직접 입력하거나 주소 검색)"
-                                                value={change.address}
-                                                onChange={(e) => updateChange(change.id, { address: e.target.value })}
-                                                className="flex-1 min-w-0 text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <button
-                                                type="button"
-                                                data-change-address-search
-                                                onClick={() => openPostcode('change', change.id)}
-                                                className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-1.5 rounded-lg transition-colors"
-                                            >
-                                                <Search size={12} strokeWidth={2.2} /> 주소 검색
-                                            </button>
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            <input
-                                                type="text"
-                                                aria-label="주민번호"
-                                                data-change-rrn
-                                                placeholder="주민번호"
-                                                value={change.rrn}
-                                                onChange={(e) => updateChange(change.id, { rrn: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="전화번호"
-                                                data-change-phone
-                                                placeholder="전화번호"
-                                                value={change.phone}
-                                                onChange={(e) => updateChange(change.id, { phone: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                        </div>
-                                        <div className="grid grid-cols-2 gap-1.5">
-                                            <input
-                                                type="text"
-                                                aria-label="은행명"
-                                                data-change-bank-name
-                                                list={BANK_LIST_ID}
-                                                placeholder="은행명 (예: 국민은행)"
-                                                value={change.bankName ?? ''}
-                                                onChange={(e) => updateChange(change.id, { bankName: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                            <input
-                                                type="text"
-                                                aria-label="계좌번호"
-                                                data-change-bank
-                                                placeholder="계좌번호"
-                                                value={change.bankAccount}
-                                                onChange={(e) => updateChange(change.id, { bankAccount: e.target.value })}
-                                                className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                            />
-                                        </div>
-                                        <input
-                                            type="text"
-                                            aria-label="변경사유"
-                                            data-change-reason
-                                            placeholder="변경사유 (예: 5년 전수장학생 기간 만료)"
-                                            value={change.reason}
-                                            onChange={(e) => updateChange(change.id, { reason: e.target.value })}
-                                            className="block w-full text-xs font-medium !py-1.5 !px-2"
-                                        />
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                        <button
-                            type="button"
-                            data-roster-add-change
-                            onClick={addChange}
-                            className="mb-1 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-700 py-2.5 transition-colors"
-                        >
-                            <Plus size={14} strokeWidth={2.2} /> 변경·신규 추가
-                        </button>
-
                         {rosterError && (
                             <p
                                 role="alert"
@@ -1215,6 +637,18 @@ const SettingsModal = ({
                         </p>
                         </>
                         )}
+                        <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
+                            구성원·변경 명단 편집은{' '}
+                            <button
+                                type="button"
+                                data-settings-open-tab-link="roster"
+                                onClick={() => openDocumentTab('roster')}
+                                className="font-bold text-[#1E3552] underline underline-offset-2 hover:text-[#A8362B]"
+                            >
+                                문서 작성 → 명단·변경
+                            </button>{' '}
+                            탭에서 바로 합니다.
+                        </p>
                     </section>
 
                     {/* 회원 역할 구분 — PC: 끌어다 놓기 / 휴대폰: 칩을 눌러 이동 */}
@@ -1453,7 +887,7 @@ const SettingsModal = ({
                                     type="button"
                                     data-role-transition-add
                                     onClick={handleAddTransition}
-                                    className="inline-flex items-center gap-0.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1.5 hover:bg-slate-800 transition-colors"
+                                    className="inline-flex items-center gap-0.5 rounded-xl bg-[#1E3552] text-white text-[11px] font-bold px-2.5 py-1.5 hover:bg-[#16283E] transition-colors"
                                 >
                                     <Plus size={11} strokeWidth={2.2} /> 추가
                                 </button>
@@ -1484,7 +918,7 @@ const SettingsModal = ({
                                 type="button"
                                 data-roles-add
                                 onClick={handleAddRoleMember}
-                                className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-slate-900 text-white text-xs font-bold px-3 py-2 hover:bg-slate-800 transition-colors"
+                                className="shrink-0 inline-flex items-center gap-1 rounded-xl bg-[#1E3552] text-white text-xs font-bold px-3 py-2 hover:bg-[#16283E] transition-colors"
                             >
                                 <Plus size={12} strokeWidth={2.2} /> 추가
                             </button>
@@ -1496,265 +930,7 @@ const SettingsModal = ({
                         )}
                     </section>
 
-                    {/* 전승사진 — PC에서는 사진 파일을 이 영역에 끌어다 놓아도 추가된다 */}
-                    <section
-                        data-heritage-section
-                        data-heritage-dropzone
-                        data-dragging={isDragging ? 'true' : 'false'}
-                        onDragEnter={handleDragEnter}
-                        onDragOver={handleDragOver}
-                        onDragLeave={handleDragLeave}
-                        onDrop={handleDrop}
-                        className={`relative rounded-2xl transition-all duration-150 ${
-                            isDragging ? 'bg-indigo-50/60 ring-2 ring-indigo-300' : ''
-                        }`}
-                    >
-                        <div className="flex items-center justify-between mb-1 gap-2">
-                            <h4 className="text-xs font-bold text-slate-500 tracking-wide">전승사진</h4>
-                            <div className="flex items-center gap-1.5">
-                                {profiles.length > 0 && photos.length > 0 && (
-                                    <button
-                                        type="button"
-                                        data-face-suggest
-                                        onClick={handleSuggestNames}
-                                        disabled={!!suggestBusy}
-                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-60 px-2 py-1 rounded-lg transition-colors"
-                                    >
-                                        {suggestBusy ? (
-                                            <Loader2 size={11} className="animate-spin" />
-                                        ) : (
-                                            <Sparkles size={11} strokeWidth={2.2} />
-                                        )}
-                                        {suggestBusy
-                                            ? `추천 중 ${suggestBusy.done}/${suggestBusy.total}`
-                                            : '얼굴로 이름 추천'}
-                                    </button>
-                                )}
-                                <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full" data-heritage-count>
-                                    {photos.length}장
-                                </span>
-                            </div>
-                        </div>
-                        <p className="text-[11px] leading-relaxed text-slate-400 mb-3">
-                            사진을 넣으면 촬영날짜 순으로 월별 정리해 목록의 ‘사진 통합’ 한글 출력에 강의 사진과 함께 날짜순으로
-                            실립니다. 한 쪽에 사진 2장, 글꼴과 위계는 같습니다.
-                        </p>
-
-                        <input
-                            ref={fileInputRef}
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            data-heritage-input
-                            className="hidden"
-                            onChange={handleFileChange}
-                        />
-                        <div className="flex items-center gap-2">
-                            <button
-                                type="button"
-                                data-heritage-add
-                                onClick={openPicker}
-                                className="flex-1 flex items-center justify-center gap-1.5 bg-indigo-500 hover:bg-indigo-600 text-white text-sm font-semibold py-2.5 px-3 rounded-xl transition-all active:scale-[0.98] shadow-lg shadow-indigo-500/20"
-                            >
-                                <ImagePlus size={16} strokeWidth={1.9} />
-                                사진 추가
-                            </button>
-                            {photos.length > 0 && (
-                                <button
-                                    type="button"
-                                    data-heritage-clear
-                                    onClick={() => {
-                                        setDropNotice('');
-                                        onClearPhotos();
-                                    }}
-                                    className="text-xs font-semibold text-slate-500 hover:text-red-500 hover:bg-red-50 px-3 py-2.5 rounded-xl transition-colors"
-                                >
-                                    전체 비우기
-                                </button>
-                            )}
-                        </div>
-
-                        {dropNotice && (
-                            <p
-                                role="status"
-                                data-heritage-drop-notice
-                                className="mt-2.5 flex items-start gap-1.5 rounded-xl border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-700"
-                            >
-                                <Info size={13} strokeWidth={2} className="mt-px shrink-0" />
-                                <span>{dropNotice}</span>
-                            </p>
-                        )}
-
-                        {processing > 0 && (
-                            <p data-heritage-processing className="mt-2.5 text-[11px] font-medium text-indigo-500">
-                                사진을 불러오는 중… ({processing}장 남음)
-                            </p>
-                        )}
-
-                        {(suggestNotice || suggestError) && (
-                            <p
-                                role="status"
-                                data-face-suggest-notice={suggestError ? 'error' : 'ok'}
-                                className={`mt-2.5 flex items-start gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-medium ${
-                                    suggestError
-                                        ? 'border-red-100 bg-red-50 text-red-600'
-                                        : 'border-indigo-100 bg-indigo-50 text-indigo-700'
-                                }`}
-                            >
-                                {suggestError ? (
-                                    <AlertCircle size={13} strokeWidth={2} className="mt-px shrink-0" />
-                                ) : (
-                                    <Sparkles size={13} strokeWidth={2} className="mt-px shrink-0" />
-                                )}
-                                <span>{suggestError || suggestNotice}</span>
-                            </p>
-                        )}
-
-                        {photos.length === 0 ? (
-                            <button
-                                type="button"
-                                data-heritage-empty
-                                onClick={openPicker}
-                                className="mt-3 w-full rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-6 text-center transition-colors hover:border-indigo-200 hover:bg-indigo-50/40 active:scale-[0.99]"
-                            >
-                                <span className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-indigo-500">
-                                    <ImagePlus size={16} strokeWidth={1.9} />
-                                </span>
-                                <span className="block text-xs font-semibold text-slate-500">사진을 끌어다 놓거나 클릭해서 선택하세요</span>
-                                <span className="mt-1 block text-[11px] text-slate-400">아직 전승사진이 없습니다. 촬영날짜 순으로 정리됩니다.</span>
-                            </button>
-                        ) : (
-                            <>
-                            <p data-heritage-drop-hint className="mt-2 text-center text-[11px] text-slate-400">
-                                PC에서는 사진을 이 영역에 끌어다 놓아도 더 추가됩니다.
-                            </p>
-                            <div className="mt-3 space-y-4" data-heritage-list>
-                                {monthGroups.map((group) => (
-                                    <div key={group.month} data-heritage-month={group.month}>
-                                        <div className="flex items-center justify-between px-1 mb-1.5">
-                                            <span className="text-xs font-bold text-slate-600">{group.month}</span>
-                                            <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
-                                                {group.items.length}장
-                                            </span>
-                                        </div>
-                                        <div className="space-y-2">
-                                            {group.items.map((photo) => (
-                                                <div
-                                                    key={photo.id}
-                                                    data-heritage-item
-                                                    data-photo-id={photo.id}
-                                                    data-date={photo.date}
-                                                    data-caption={photo.caption}
-                                                    data-width={photo.width || ''}
-                                                    data-height={photo.height || ''}
-                                                    data-cropped={photo.originalUrl ? 'true' : 'false'}
-                                                    className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-2xl p-2"
-                                                >
-                                                    <img
-                                                        src={photo.previewUrl}
-                                                        alt={photo.caption}
-                                                        className="w-12 h-12 rounded-xl object-cover bg-white border border-slate-200 shrink-0"
-                                                    />
-                                                    <div className="flex-1 min-w-0 space-y-1">
-                                                        <input
-                                                            type="date"
-                                                            aria-label="사진 촬영날짜"
-                                                            data-heritage-date
-                                                            value={photo.date}
-                                                            onChange={(e) => {
-                                                                if (!e.target.value) return;
-                                                                const patch = { date: e.target.value };
-                                                                // 이름으로 자동 채운 캡션이면 날짜가 바뀔 때 그 날짜의 역할로 다시 채운다
-                                                                if (photo.captionSuggested && photo.detectedName) {
-                                                                    patch.caption = buildAutoCaptionForName(
-                                                                        photo.detectedName,
-                                                                        e.target.value,
-                                                                        roleLists
-                                                                    );
-                                                                }
-                                                                onUpdatePhoto(photo.id, patch);
-                                                            }}
-                                                            className="block w-full text-[11px] font-semibold text-slate-600 !py-1 !px-2"
-                                                        />
-                                                        <input
-                                                            type="text"
-                                                            aria-label="사진 캡션"
-                                                            data-heritage-caption
-                                                            value={photo.caption}
-                                                            placeholder="사진 이름"
-                                                            onChange={(e) =>
-                                                                onUpdatePhoto(photo.id, {
-                                                                    caption: e.target.value,
-                                                                    captionSuggested: false,
-                                                                })
-                                                            }
-                                                            className="block w-full text-xs font-medium text-slate-800 !py-1 !px-2"
-                                                        />
-                                                        {(photo.captionSuggested || !photo.dateFromExif) && (
-                                                            <div className="flex items-center gap-1 flex-wrap">
-                                                                {photo.captionSuggested && (
-                                                                    <span
-                                                                        data-suggest-badge
-                                                                        className="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-600 border border-indigo-100"
-                                                                    >
-                                                                        <Sparkles size={9} strokeWidth={2.4} />
-                                                                        추천
-                                                                    </span>
-                                                                )}
-                                                                {!photo.dateFromExif && (
-                                                                    <span
-                                                                        data-no-exif-badge
-                                                                        className="inline-flex items-center text-[9px] font-semibold px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-600 border border-amber-100"
-                                                                    >
-                                                                        {dateSourceBadgeText(photo.dateSource)}
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    <div className="flex flex-col items-center gap-1 shrink-0">
-                                                        <button
-                                                            type="button"
-                                                            data-photo-crop
-                                                            aria-label="사진 크랍"
-                                                            title="사진 크랍"
-                                                            onClick={() => setCropPhotoId(photo.id)}
-                                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-slate-200 bg-white text-[10px] font-semibold text-slate-500 hover:text-indigo-600 hover:border-indigo-200 hover:bg-indigo-50 transition-colors shrink-0"
-                                                        >
-                                                            <Crop size={12} strokeWidth={1.9} />
-                                                            크랍
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            aria-label="사진 삭제"
-                                                            onClick={() => onRemovePhoto(photo.id)}
-                                                            className="p-1.5 rounded-xl text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors shrink-0"
-                                                        >
-                                                            <Trash2 size={15} />
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                            </>
-                        )}
-
-                        {isDragging && (
-                            <div
-                                data-heritage-drag-overlay
-                                className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-1 rounded-2xl border-2 border-dashed border-indigo-400 bg-indigo-50 px-4 text-center"
-                            >
-                                <ImagePlus size={20} strokeWidth={1.9} className="text-indigo-500" />
-                                <span className="text-sm font-bold text-indigo-600">여기에 사진을 놓으세요</span>
-                                <span className="text-[11px] font-medium text-indigo-400">촬영날짜 순으로 정리해 추가합니다</span>
-                            </div>
-                        )}
-                    </section>
-
-                    {/* 기준 얼굴 등록 — 접힌 상태가 기본 */}
+                    {/* 기준 얼굴 등록 — 접힌 상태가 기본. 사진 통합 탭의 「얼굴로 이름 추천」이 이 프로필을 쓴다 */}
                     <section data-face-section className="rounded-2xl border border-slate-200 bg-slate-50/70">
                         <button
                             type="button"
@@ -1765,9 +941,9 @@ const SettingsModal = ({
                             className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left"
                         >
                             <span className="flex items-center gap-2">
-                                <ScanFace size={15} className="text-indigo-500" strokeWidth={1.8} />
+                                <ScanFace size={15} className="text-[#1E3552]" strokeWidth={1.8} />
                                 <span className="text-xs font-bold text-slate-600">
-                                    얼굴 이름 자동 추천{' '}
+                                    기준 얼굴 등록{' '}
                                     <span className="font-normal text-slate-400">(선택)</span>
                                 </span>
                             </span>
@@ -1785,8 +961,8 @@ const SettingsModal = ({
                                 <p className="text-[11px] leading-relaxed text-slate-400">
                                     외부 전송 없이 이 브라우저 안에서만 계산·저장돼요.
                                     <br />
-                                    이름을 아는 분의 얼굴을 등록해 두면, 전승사진에서 같은 얼굴을 찾아 사진
-                                    이름을 추천해요.
+                                    이름을 아는 분의 얼굴을 등록해 두면, 「문서 작성 → 사진 통합」 탭의{' '}
+                                    ‘얼굴로 이름 추천’이 같은 얼굴을 찾아 사진 이름을 추천해요.
                                 </p>
 
                                 <div className="space-y-1.5">
@@ -1812,7 +988,7 @@ const SettingsModal = ({
                                         data-face-photo-add
                                         onClick={handleRefPhotoAddClick}
                                         disabled={!!refBusy}
-                                        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-600 text-xs font-bold py-2 transition-colors disabled:opacity-60"
+                                        className="w-full flex items-center justify-center gap-1.5 rounded-xl border border-[#1E3552]/20 bg-white hover:bg-[#EEF2F7] text-[#1E3552] text-xs font-bold py-2 transition-colors disabled:opacity-60"
                                     >
                                         {refBusy ? (
                                             <Loader2 size={13} className="animate-spin" />
@@ -1826,7 +1002,7 @@ const SettingsModal = ({
                                               : '얼굴 사진 선택해 등록'}
                                     </button>
                                     {refBusy === 'model' && (
-                                        <p data-face-busy className="text-[10px] text-center text-indigo-400">
+                                        <p data-face-busy className="text-[10px] text-center text-slate-400">
                                             처음 한 번만 AI 모델(약 6.7MB)을 내려받아요.
                                         </p>
                                     )}
@@ -1911,23 +1087,6 @@ const SettingsModal = ({
                 </div>
             </div>
         </div>
-
-        {/* 사진 크랍 모달 — 설정 모달 위에 겹쳐 연다 */}
-        {cropPhoto && (
-            <PhotoCropModal
-                photo={cropPhoto}
-                onApply={(result) => handleCropApply(cropPhoto, result)}
-                onClose={() => setCropPhotoId(null)}
-            />
-        )}
-
-        {/* 주소 검색 창 — Daum 우편번호 서비스를 모달 안에 끼워 넣는다(embed, 팝업 차단 없음) */}
-        {postcodeTarget && (
-            <PostcodeSearchModal
-                onSelect={(address) => applyPostcodeAddress(postcodeTarget.kind, postcodeTarget.id, address)}
-                onClose={closePostcode}
-            />
-        )}
         </>
     );
 };
