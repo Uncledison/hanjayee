@@ -41,6 +41,8 @@ import {
     DEFAULT_PLAN_TEXT,
     createSpecialEvent,
     formatPlanPeriod,
+    normalizeReportSettings,
+    parseCommonPlanSections,
     resolvePlanSettings,
     resolveSubmissionDate,
     resolveOrganizationName,
@@ -695,17 +697,59 @@ const PlanLine = ({ text, style, insetLeft = 0, insetRight = 0 }) => (
     </div>
 );
 
+// 1안 블록 색 — hwpxGenerator.PLAN_BLOCK_FILLS 와 같은 값(구역 띠 · 머리글 · 라벨 · 타임라인 상시/특별 음영)
+const PLAN_PREVIEW_COLORS = {
+    band: '#EDF2F6',
+    header: '#F2F2F2',
+    label: '#F7F3EC',
+    common: '#DCE5EE',
+    special: '#B4C6D8',
+};
+const PLAN_BAND_LINE = huPx(1560); // 띠 글자 12pt · 130%
+const PLAN_BAND_FONT = huPx(1200);
+const PLAN_BAND_PAD_Y = 280; // 띠 위·아래 여백 (PLAN_BAND_MARGIN_Y)
+
+// 블록 상자 하나 — 종이 절대 좌표(left/top, hu)에 놓고 바깥 0.5 mm 검정 테두리를 덮어 그린다
+const PlanBlock = ({ left, top, width, height, block, children }) => (
+    <div
+        data-plan-block={block}
+        style={{
+            position: 'absolute',
+            left: huPx(left),
+            top: huPx(top),
+            width: huPx(width),
+            height: huPx(height),
+            boxSizing: 'border-box',
+            zIndex: 1,
+        }}
+    >
+        {children}
+        <div
+            aria-hidden="true"
+            data-plan-border={block}
+            style={{
+                position: 'absolute',
+                inset: -PLAN_OUTER_INSET,
+                border: PLAN_OUTER_LINE,
+                boxSizing: 'border-box',
+                pointerEvents: 'none',
+                zIndex: 2,
+            }}
+        />
+    </div>
+);
+
 const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pageNumber = null }) => {
     const layout = useMemo(
         () =>
-            getPlanLayoutModel(model.plan.rows || [], {
+            getPlanLayoutModel(model.plan, {
                 planYear: model.nextYear,
                 reportDate: model.reportDate,
                 heritageTitle: model.heritageTitle,
             }),
         [model]
     );
-    const { page, body, title, table, info, period, bodyText, rows, submitParas, insets, signature } = layout;
+    const { page, body, title, table, info, overview, timeline, special, submit, signature } = layout;
 
     // 서명 상자 — 기본 서명은 원본 수치 그대로, 설정에서 올린 서명은 같은 상자 안에 비율을 지켜 가운데
     // (hwpxGenerator.computeCustomSignatureGeometry 와 같은 계산)
@@ -726,33 +770,82 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
     const head11 = planType(info.header);
     const owner10 = planType(info.owner);
     const sign14 = planType(info.sign);
-    const detail11 = planType(info.detail);
-    const periodStyle = planType(period);
-    const bodyStyle = planType(bodyText);
     const lineBottom = PLAN_INNER_LINE;
 
-    // 셀 하나 — 안쪽 여백(cellMargin) + 문단 좌우 여백(para inset)을 .hwpx 와 같은 px 로 준다.
-    const cellStyle = ({ gridColumn, gridRow, borderRight = true, borderBottom = true, marginX = insets.cellMarginX, extra = null }) => ({
-        gridColumn,
-        gridRow,
+    // 표 칸 하나의 공통 모양 — 안쪽 여백(cellMargin)을 .hwpx 와 같은 hu 로 주고, 안쪽 선은 오른쪽·아래에만
+    const cellStyle = ({ bg = null, borderRight = true, borderBottom = true, padX = 0, padY = 0, extra = null }) => ({
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'center',
         minWidth: 0,
         boxSizing: 'border-box',
-        padding: `${huPx(insets.cellMarginY)}px ${huPx(marginX)}px`,
+        padding: `${huPx(padY)}px ${huPx(padX)}px`,
         borderRight: borderRight ? lineBottom : 'none',
         borderBottom: borderBottom ? lineBottom : 'none',
+        background: bg || undefined,
         ...extra,
     });
+
     const halfPara = (indent) => ({ left: indent / 2, right: indent / 2 });
-    const paraHalf = halfPara(insets.para);
+    const paraHalf = halfPara(layout.insets.para);
+
+    const bandCell = (block, span) => {
+        const b = block === 'overview' ? overview : block === 'timeline' ? timeline : special;
+        return (
+            <div
+                data-plan-band={block}
+                style={{
+                    gridColumn: `1 / span ${span}`,
+                    gridRow: 1,
+                    ...cellStyle({
+                        bg: PLAN_PREVIEW_COLORS.band,
+                        borderRight: false,
+                        padX: b.marginX + 300,
+                        padY: PLAN_BAND_PAD_Y,
+                    }),
+                }}
+            >
+                <div
+                    style={{
+                        fontSize: PLAN_BAND_FONT,
+                        lineHeight: `${PLAN_BAND_LINE}px`,
+                        fontWeight: 700,
+                        color: '#000000',
+                        textAlign: 'left',
+                        whiteSpace: 'pre',
+                    }}
+                >
+                    {b.bandTitle}
+                </div>
+            </div>
+        );
+    };
+
+    const tlBase = {
+        fontSize: huPx(timeline.vertsize),
+        lineHeight: `${huPx(timeline.lineHeight)}px`,
+        whiteSpace: 'pre',
+    };
+    const tlHeadStyle = (lastCol) =>
+        cellStyle({
+            bg: PLAN_PREVIEW_COLORS.header,
+            borderRight: !lastCol,
+            padX: timeline.marginX,
+            padY: timeline.headMarginY,
+            extra: { ...tlBase, fontWeight: 700, textAlign: 'center', alignItems: 'center' },
+        });
+    const tlDataStyle = ({ bg = null, borderRight = true, borderBottom = true, align = 'center', bold = false }) =>
+        cellStyle({
+            bg,
+            borderRight,
+            borderBottom,
+            padX: timeline.marginX,
+            padY: timeline.marginY,
+            extra: { ...tlBase, textAlign: align, alignItems: align === 'center' ? 'center' : 'flex-start', fontWeight: bold ? 700 : 400 },
+        });
 
     return (
-        <A4Page
-            pageKey="plan-1"
-            style={{ padding: 0, fontFamily: PLAN_FONT_FAMILY, color: '#000000' }}
-        >
+        <A4Page pageKey="plan-1" style={{ padding: 0, fontFamily: PLAN_FONT_FAMILY, color: '#000000' }}>
             {/* 서명 그림 — .hwpx 의 <hp:pic> (종이 절대 좌표 · 글 뒤로 BEHIND_TEXT) */}
             {signatureSrc && (
                 <img
@@ -792,110 +885,296 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
                 {title.text}
             </div>
 
-            {/* 표 — 실제 .hwpx 표와 같은 열 너비·행 높이·글자 크기 */}
-            <div
-                data-plan-table
-                style={{
-                    position: 'absolute',
-                    left: huPx(table.left),
-                    top: huPx(table.top),
-                    width: huPx(table.width),
-                    height: huPx(table.height),
-                    display: 'grid',
-                    gridTemplateColumns: table.colWidths.map((w) => `${huPx(w)}px`).join(' '),
-                    gridTemplateRows: [table.infoHeight, ...table.rowHeights, table.submitHeight]
-                        .map((h) => `${huPx(h)}px`)
-                        .join(' '),
-                    boxSizing: 'border-box',
-                }}
-            >
-                {/* ── 정보 머리글 행 (1행) ── */}
-                <div style={cellStyle({ gridColumn: '1 / span 2', gridRow: 1 })}>
-                    {info.header.lines.map((line, i) => (
-                        <PlanLine key={i} text={line} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                    ))}
-                </div>
-                <div style={cellStyle({ gridColumn: 3, gridRow: 1 })}>
-                    <PlanLine text={info.heritage.text} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                </div>
-                <div style={cellStyle({ gridColumn: 4, gridRow: 1 })}>
-                    {info.owner.lines.map((line, i) => (
-                        <PlanLine key={i} text={line} style={owner10} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                    ))}
-                </div>
+            {/* ── 정보 머리글 상자 — 원래 5열·수치 그대로(서명 글자 뒤에 그림) ── */}
+            <PlanBlock left={table.left} top={table.top} width={table.width} height={table.height} block="header">
                 <div
-                    data-plan-sign-cell
-                    style={cellStyle({
-                        gridColumn: 5,
-                        gridRow: 1,
-                        borderRight: false,
-                        extra: { position: 'relative', overflow: 'visible', zIndex: 1 },
-                    })}
+                    data-plan-table
+                    style={{
+                        display: 'grid',
+                        height: '100%',
+                        gridTemplateColumns: table.colWidths.map((w) => `${huPx(w)}px`).join(' '),
+                        gridTemplateRows: `${huPx(table.infoHeight)}px`,
+                    }}
                 >
-                    {info.sign.lines.map((line, i) => (
-                        <div key={i} style={{ ...sign14, whiteSpace: 'pre', paddingLeft: huPx(paraHalf.left), paddingRight: huPx(paraHalf.right) }}>
-                            <span data-plan-sign-text>{line}</span>
-                        </div>
-                    ))}
+                    <div style={cellStyle({ padX: 141, padY: 141, extra: { gridColumn: '1 / span 2' } })}>
+                        {info.header.lines.map((line, i) => (
+                            <PlanLine key={i} text={line} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                        ))}
+                    </div>
+                    <div style={cellStyle({ padX: 141, padY: 141, extra: { gridColumn: 3 } })}>
+                        <PlanLine text={info.heritage.text} style={head11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                    </div>
+                    <div style={cellStyle({ padX: 141, padY: 141, extra: { gridColumn: 4 } })}>
+                        {info.owner.lines.map((line, i) => (
+                            <PlanLine key={i} text={line} style={owner10} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
+                        ))}
+                    </div>
+                    <div
+                        data-plan-sign-cell
+                        style={cellStyle({
+                            padX: 141,
+                            padY: 141,
+                            borderRight: false,
+                            extra: { gridColumn: 5, position: 'relative', overflow: 'visible', zIndex: 1 },
+                        })}
+                    >
+                        {info.sign.lines.map((line, i) => (
+                            <div
+                                key={i}
+                                style={{
+                                    ...sign14,
+                                    whiteSpace: 'pre',
+                                    paddingLeft: huPx(paraHalf.left),
+                                    paddingRight: huPx(paraHalf.right),
+                                }}
+                            >
+                                <span data-plan-sign-text>{line}</span>
+                            </div>
+                        ))}
+                    </div>
                 </div>
+            </PlanBlock>
 
-                {/* ── 왼쪽 세로 머리글 (2행부터 마지막 세부행까지) ── */}
-                <div style={cellStyle({ gridColumn: 1, gridRow: `2 / span ${rows.length}` })}>
-                    {info.detail.lines.map((line, i) => (
-                        <PlanLine key={i} text={line} style={detail11} insetLeft={paraHalf.left} insetRight={paraHalf.right} />
-                    ))}
+            {/* ── ① 연중 교육 개요 — 항목(라벨) | 내용 2열 표 ── */}
+            <PlanBlock left={overview.left} top={overview.top} width={overview.width} height={overview.height} block="overview">
+                <div
+                    data-plan-overview
+                    style={{
+                        display: 'grid',
+                        height: '100%',
+                        gridTemplateColumns: overview.colWidths.map((w) => `${huPx(w)}px`).join(' '),
+                        gridTemplateRows: [overview.bandHeight, ...overview.rowHeights]
+                            .map((h) => `${huPx(h)}px`)
+                            .join(' '),
+                    }}
+                >
+                    {bandCell('overview', 2)}
+                    {overview.rows.map((row, i) => {
+                        const last = i === overview.rows.length - 1;
+                        const base = cellStyle({ padX: overview.marginX, padY: overview.marginY, borderBottom: !last });
+                        const textStyle = {
+                            fontSize: huPx(overview.vertsize),
+                            lineHeight: `${huPx(overview.lineHeight)}px`,
+                            whiteSpace: 'pre',
+                        };
+                        return (
+                            <Fragment key={row.id || `ov-${i}`}>
+                                <div
+                                    data-plan-overview-label
+                                    style={{
+                                        ...base,
+                                        gridColumn: 1,
+                                        gridRow: 2 + i,
+                                        background: PLAN_PREVIEW_COLORS.label,
+                                        textAlign: 'center',
+                                    }}
+                                >
+                                    <div style={{ ...textStyle, fontWeight: 700 }}>{row.label || '\u00a0'}</div>
+                                </div>
+                                <div
+                                    data-plan-overview-value
+                                    style={{ ...base, gridColumn: 2, gridRow: 2 + i, borderRight: false }}
+                                >
+                                    {row.lines.map((line, li) => (
+                                        <div
+                                            key={li}
+                                            style={{ ...textStyle, letterSpacing: '-0.03em', textAlign: 'left' }}
+                                        >
+                                            {line || '\u00a0'}
+                                        </div>
+                                    ))}
+                                </div>
+                            </Fragment>
+                        );
+                    })}
                 </div>
+            </PlanBlock>
 
-                {/* ── 안 A 세부계획 행: 기간 칸(2열) + 세부계획(3~5열 병합) ── */}
-                {rows.map((row, i) => (
-                    <Fragment key={row.id || `plan-row-${i}`}>
+            {/* ── ② 연간 타임라인 — 구분 | 항목 | 1~12월 (음영 칸 = 그 달에 운영) ── */}
+            <PlanBlock left={timeline.left} top={timeline.top} width={timeline.width} height={timeline.height} block="timeline">
+                <div
+                    data-plan-timeline
+                    style={{
+                        display: 'grid',
+                        height: '100%',
+                        gridTemplateColumns: timeline.colWidths.map((w) => `${huPx(w)}px`).join(' '),
+                        gridTemplateRows: [timeline.bandHeight, timeline.headHeight, ...timeline.rowHeights]
+                            .map((h) => `${huPx(h)}px`)
+                            .join(' '),
+                    }}
+                >
+                    {bandCell('timeline', 14)}
+                    <div style={{ ...tlHeadStyle(false), gridColumn: 1, gridRow: 2 }}>구분</div>
+                    <div style={{ ...tlHeadStyle(false), gridColumn: 2, gridRow: 2 }}>항목</div>
+                    {timeline.months.map((month, idx) => (
                         <div
-                            data-plan-row={row.kind}
-                            data-plan-period
-                            style={cellStyle({ gridColumn: 2, gridRow: 2 + i })}
+                            key={month}
+                            data-plan-month-head={month}
+                            style={{ ...tlHeadStyle(idx === 11), gridColumn: 3 + idx, gridRow: 2 }}
                         >
-                            {row.periodLines.map((line, li) => (
-                                <PlanLine
-                                    key={li}
-                                    text={line}
-                                    style={periodStyle}
-                                    insetLeft={paraHalf.left}
-                                    insetRight={paraHalf.right}
-                                />
-                            ))}
+                            {month}
                         </div>
+                    ))}
+                    {timeline.rows.map((row, i) => {
+                        const last = i === timeline.rows.length - 1;
+                        const gridRow = 3 + i;
+                        return (
+                            <Fragment key={row.id || `tl-${i}`}>
+                                <div
+                                    data-plan-timeline-group
+                                    style={{
+                                        ...tlDataStyle({ borderBottom: !last, bold: true }),
+                                        gridColumn: 1,
+                                        gridRow,
+                                    }}
+                                >
+                                    {row.group}
+                                </div>
+                                <div
+                                    data-plan-timeline-label
+                                    data-kind={row.kind}
+                                    style={{
+                                        ...tlDataStyle({ borderBottom: !last, align: 'left' }),
+                                        gridColumn: 2,
+                                        gridRow,
+                                    }}
+                                >
+                                    {row.label || '\u00a0'}
+                                </div>
+                                {row.cells.map((cell, ci) => (
+                                    <div
+                                        key={cell.month}
+                                        data-plan-month-cell={cell.month}
+                                        data-kind={cell.filled ? cell.kind : 'empty'}
+                                        data-filled={cell.filled ? 'true' : 'false'}
+                                        style={{
+                                            ...tlDataStyle({
+                                                bg: cell.filled
+                                                    ? cell.kind === 'common'
+                                                        ? PLAN_PREVIEW_COLORS.common
+                                                        : PLAN_PREVIEW_COLORS.special
+                                                    : null,
+                                                borderRight: ci !== 11,
+                                                borderBottom: !last,
+                                            }),
+                                            gridColumn: 3 + ci,
+                                            gridRow,
+                                        }}
+                                    />
+                                ))}
+                            </Fragment>
+                        );
+                    })}
+                </div>
+            </PlanBlock>
+
+            {/* ── ③ 주요 행사 및 특별 일정 — 기간 | 세부 내용 2열 표 (정렬된 순서) ── */}
+            <PlanBlock left={special.left} top={special.top} width={special.width} height={special.height} block="special">
+                <div
+                    data-plan-special
+                    style={{
+                        display: 'grid',
+                        height: '100%',
+                        gridTemplateColumns: special.colWidths.map((w) => `${huPx(w)}px`).join(' '),
+                        gridTemplateRows: [special.bandHeight, special.headHeight, ...special.rowHeights]
+                            .map((h) => `${huPx(h)}px`)
+                            .join(' '),
+                    }}
+                >
+                    {bandCell('special', 2)}
+                    <div
+                        data-plan-special-head
+                        style={{
+                            ...cellStyle({
+                                bg: PLAN_PREVIEW_COLORS.header,
+                                padX: special.marginX,
+                                padY: special.headMarginY,
+                                extra: { textAlign: 'center' },
+                            }),
+                            gridColumn: 1,
+                            gridRow: 2,
+                        }}
+                    >
                         <div
-                            data-plan-content
-                            style={cellStyle({
-                                gridColumn: '3 / span 3',
-                                gridRow: 2 + i,
+                            style={{
+                                fontSize: huPx(special.vertsize),
+                                lineHeight: `${huPx(special.lineHeight)}px`,
+                                fontWeight: 700,
+                                whiteSpace: 'pre',
+                            }}
+                        >
+                            기간
+                        </div>
+                    </div>
+                    <div
+                        data-plan-special-head
+                        style={{
+                            ...cellStyle({
+                                bg: PLAN_PREVIEW_COLORS.header,
                                 borderRight: false,
-                            })}
+                                padX: special.marginX,
+                                padY: special.headMarginY,
+                                extra: { textAlign: 'center' },
+                            }),
+                            gridColumn: 2,
+                            gridRow: 2,
+                        }}
+                    >
+                        <div
+                            style={{
+                                fontSize: huPx(special.vertsize),
+                                lineHeight: `${huPx(special.lineHeight)}px`,
+                                fontWeight: 700,
+                                whiteSpace: 'pre',
+                            }}
                         >
-                            {row.contentLines.map((line, li) => (
-                                <PlanLine
-                                    key={li}
-                                    text={line}
-                                    style={bodyStyle}
-                                    insetLeft={paraHalf.left}
-                                    insetRight={paraHalf.right}
-                                />
-                            ))}
+                            세부 내용
                         </div>
-                    </Fragment>
-                ))}
-
-                {/* ── 하단 제출 문구 행 (5열 병합) ── */}
-                <div
-                    style={cellStyle({
-                        gridColumn: '1 / span 5',
-                        gridRow: 2 + rows.length,
-                        borderRight: false,
-                        borderBottom: false,
-                        marginX: insets.submitCellMarginX,
+                    </div>
+                    {special.rows.map((row, i) => {
+                        const last = i === special.rows.length - 1;
+                        const base = cellStyle({ padX: special.marginX, padY: special.marginY, borderBottom: !last });
+                        const textStyle = {
+                            fontSize: huPx(special.vertsize),
+                            lineHeight: `${huPx(special.lineHeight)}px`,
+                            whiteSpace: 'pre',
+                        };
+                        return (
+                            <Fragment key={row.id || `sp-${i}`}>
+                                <div
+                                    data-plan-special-period
+                                    style={{ ...base, gridColumn: 1, gridRow: 3 + i, textAlign: 'center' }}
+                                >
+                                    <div style={textStyle}>{row.period || '\u00a0'}</div>
+                                </div>
+                                <div
+                                    data-plan-special-content
+                                    style={{ ...base, gridColumn: 2, gridRow: 3 + i, borderRight: false }}
+                                >
+                                    <div style={{ ...textStyle, letterSpacing: '-0.03em', textAlign: 'left' }}>
+                                        {row.content || '\u00a0'}
+                                    </div>
+                                </div>
+                            </Fragment>
+                        );
                     })}
+                </div>
+            </PlanBlock>
+
+            {/* ── 하단 제출 상자 — 조례 문구 · 제출일 · 대전광역시장 귀하 ── */}
+            <PlanBlock left={submit.left} top={submit.top} width={submit.width} height={submit.height} block="submit">
+                <div
+                    data-plan-submit-box
+                    style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'center',
+                        height: '100%',
+                        boxSizing: 'border-box',
+                        padding: `${huPx(submit.marginY)}px ${huPx(submit.marginX)}px`,
+                    }}
                 >
-                    {submitParas.map((para) => {
+                    {submit.paras.map((para) => {
                         const style = planType(para);
                         const inset = halfPara(para.indent);
                         return (
@@ -918,22 +1197,7 @@ const PlanPage = ({ model, signatureSrc, customSize, onEditSignature = null, pag
                         );
                     })}
                 </div>
-
-                {/* 표 전체 외곽 테두리 0.5mm 검정 — 선 두께의 절반(0.95px)만큼 밖으로 걸치게 */}
-                <div
-                    aria-hidden="true"
-                    data-plan-border
-                    style={{
-                        position: 'absolute',
-                        inset: -PLAN_OUTER_INSET, // 2px 선 두께의 절반만큼 밖으로 → 선 중심이 표 경계에 온다
-                        border: PLAN_OUTER_LINE,
-                        boxSizing: 'border-box',
-                        pointerEvents: 'none',
-                        zIndex: 2,
-                    }}
-                />
-
-            </div>
+            </PlanBlock>
 
             {/* 서명 수정 — 화면 전용(인쇄·.hwpx 출력에는 없다). 서명 그림 바로 위(종이 좌표)에 띄운다 */}
             {onEditSignature && (
@@ -2516,10 +2780,11 @@ const RosterInlineEditor = ({ roster, roleLists, targetYear, onChangeRoster, onO
     );
 };
 
-// ───────────────────── 실적·계획 탭 · 계획서(안 A) + 서명 인라인 편집 ─────────────────────
+// ───────────────────── 실적·계획 탭 · 계획서(1안) + 서명 인라인 편집 ─────────────────────
 // 「문서 작성 → 실적·계획」 탭에서 내년도 전수교육 계획서를 바로 고친다(설정 모달에 있던 것을 옮겨 왔다):
-//   ① 연중 공통 (1~12월) — 한 번 입력하면 계획표 맨 위 「연중 (1~12월)」 1행으로 인쇄
-//   ② 기간·월별 특별 일정 — 시작월 ~ 끝월 + 내용 한 줄씩, 목록 맨 아래 전폭 「+ 특별 일정 추가」
+//   ① 연중 교육 개요 — 「라벨 : 내용」 여러 줄 글. 항목별 2열 표(①)로 자동 정리된다(아래에 정리 결과 미리보기)
+//   ② 기간·월별 특별 일정 — 시작월 ~ 끝월 + 내용 한 줄씩, 목록 맨 아래 전폭 「+ 특별 일정 추가」.
+//      입력 순서와 상관없이 출력(미리보기·인쇄·.hwpx)은 시작월 → 끝월 순으로 자동 정렬된다.
 //   ③ 보유자 서명 — SignatureSettingsSection 재사용(등록·변경·기본값 복원·미리보기)
 // 바꾼 내용은 onChangeSettings → App(reportSettings)로 즉시 저장되어 미리보기·인쇄(PDF)·.hwpx 가 함께 바뀐다.
 const PLAN_MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -2533,8 +2798,10 @@ const PlanInlineEditor = ({
     onToggle,
     blockRef,
 }) => {
-    const plan = useMemo(() => resolvePlanSettings(settings), [settings]);
+    // 입력 중에는 저장 순서 그대로 편집한다(월을 바꿀 때 줄이 갑자기 튀지 않게) — 출력은 resolvePlanSettings 가 정렬
+    const plan = useMemo(() => normalizeReportSettings(settings), [settings]);
     const { commonPlan, specialEvents } = plan;
+    const sections = useMemo(() => parseCommonPlanSections(commonPlan), [commonPlan]);
     const patch = (p) => onChangeSettings(p);
     const updateEvent = (id, p) =>
         patch({ specialEvents: specialEvents.map((ev) => (ev.id === id ? { ...ev, ...p } : ev)) });
@@ -2566,7 +2833,8 @@ const PlanInlineEditor = ({
                 <div className="min-w-0 flex-1">
                     <h3 className="text-[13px] font-bold text-[#1C2B3A] leading-tight">계획서 편집</h3>
                     <p className="text-[11px] font-medium text-[#68798A] truncate">
-                        연중 공통 · 특별 일정 {specialEvents.length}개 · 서명 {customSignature ? '내 서명' : '기본 서명'}
+                        개요 {sections.length}항목 · 특별 일정 {specialEvents.length}개 · 서명{' '}
+                        {customSignature ? '내 서명' : '기본 서명'}
                     </p>
                 </div>
                 <button
@@ -2582,31 +2850,69 @@ const PlanInlineEditor = ({
             </div>
             {open && (
                 <div className="border-t border-[#1E3552]/10 px-3 py-3 space-y-3">
-                    {/* ① 연중 공통 (1~12월) */}
-                    <label className="block min-w-0">
-                        <span className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
-                            <span className="text-[11.5px] font-bold text-[#3d5b5d]">① 연중 공통 (1~12월)</span>
-                            <span className="text-[10.5px] font-semibold text-[#8393A2]">
-                                매월 공통 정기 전수교육 · 계획표 맨 위 1행
+                    {/* ① 연중 교육 개요 */}
+                    <div className="block min-w-0">
+                        <label className="block min-w-0">
+                            <span className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                                <span className="text-[11.5px] font-bold text-[#3d5b5d]">① 연중 교육 개요</span>
+                                <span className="text-[10.5px] font-semibold text-[#8393A2]">
+                                    「라벨 : 내용」 줄 → 항목별 2열 표로 자동 정리
+                                </span>
                             </span>
-                        </span>
-                        <textarea
-                            data-plan-common
-                            aria-label="연중 공통 계획 (1~12월)"
-                            rows={6}
-                            value={commonPlan}
-                            placeholder={DEFAULT_PLAN_TEXT}
-                            onChange={(e) => patch({ commonPlan: e.target.value })}
-                            className="block w-full min-w-0 resize-y text-[12.5px] font-medium leading-relaxed text-[#1C2B3A] !py-2 !px-2.5"
-                        />
-                    </label>
+                            <textarea
+                                data-plan-common
+                                aria-label="연중 교육 개요 (라벨 : 내용)"
+                                rows={6}
+                                value={commonPlan}
+                                placeholder={DEFAULT_PLAN_TEXT}
+                                onChange={(e) => patch({ commonPlan: e.target.value })}
+                                className="block w-full min-w-0 resize-y text-[12.5px] font-medium leading-relaxed text-[#1C2B3A] !py-2 !px-2.5"
+                            />
+                        </label>
+                        <p className="mt-1 text-[10.5px] leading-relaxed text-[#8393A2]">
+                            다음 줄에 이어 쓰면(앞에 스페이스를 넣어도) 앞 항목의 두 번째 줄로 들어가고, 두 줄 이상은
+                            「• 」로 정리됩니다. 「라벨 :」 없이 문장만 쓰면 「연중 공통 계획」 1항목으로 들어갑니다.
+                        </p>
+                        {sections.length > 0 && (
+                            <div
+                                data-plan-common-preview
+                                className="mt-1.5 rounded-xl border border-[#1E3552]/10 bg-[#F8F4EE] px-2.5 py-2"
+                            >
+                                <p className="mb-1 text-[10.5px] font-bold text-[#68798A]">
+                                    계획서 ① 연중 교육 개요 표에 이렇게 정리돼요
+                                </p>
+                                <ul className="space-y-1">
+                                    {sections.map((sec) => (
+                                        <li
+                                            key={sec.id}
+                                            data-plan-common-preview-row
+                                            className="flex items-start gap-2 text-[11.5px] leading-snug"
+                                        >
+                                            <span className="w-[5.4rem] shrink-0 rounded-md bg-[#1E3552]/[0.06] px-1.5 py-0.5 text-center font-bold text-[#1E3552]">
+                                                {sec.label}
+                                            </span>
+                                            <span className="min-w-0 flex-1 break-keep font-medium text-[#1C2B3A]">
+                                                {sec.lines.some(Boolean)
+                                                    ? sec.lines.map((line, li) => (
+                                                          <span key={li} className="block">
+                                                              {line}
+                                                          </span>
+                                                      ))
+                                                    : '—'}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
+                    </div>
 
                     {/* ② 기간·월별 특별 일정 */}
                     <div data-plan-special-block>
                         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                             <span className="text-[11.5px] font-bold text-[#3d5b5d]">② 기간·월별 특별 일정</span>
                             <span className="text-[10.5px] font-semibold text-[#8393A2]">
-                                예: 5월~11월 전수학교 출강 · 11월 정기 공연
+                                출력은 시작월 순 자동 정렬 · 예: 5월~11월 전수학교 강의
                             </span>
                         </div>
                         {specialEvents.length === 0 ? (
@@ -2682,6 +2988,11 @@ const PlanInlineEditor = ({
                                 ))}
                             </div>
                         )}
+                        {specialEvents.length > 8 && (
+                            <p data-plan-special-overflow className="mt-1.5 text-[10.5px] leading-relaxed text-[#A8362B]">
+                                특별 일정이 9개를 넘으면 계획서가 두 쪽으로 넘어갈 수 있어요 — 8개 이하로 줄여 주세요.
+                            </p>
+                        )}
                         <button
                             type="button"
                             data-plan-add-event
@@ -2701,8 +3012,9 @@ const PlanInlineEditor = ({
                     </div>
 
                     <p className="text-[10.5px] leading-relaxed text-[#8393A2]">
-                        바꾼 내용은 자동으로 저장되고 미리보기·인쇄(PDF)·한글(.hwpx)에 바로 반영됩니다. 계획표
-                        맨 위 「연중 (1~12월)」 1행과 아래 특별 일정 행으로 인쇄됩니다.
+                        바꾼 내용은 자동으로 저장되고 미리보기·인쇄(PDF)·한글(.hwpx)에 바로 반영됩니다. 계획서는
+                        ① 연중 교육 개요 → ② 연간 추진 일정(1~12월 타임라인) → ③ 주요 행사 및 특별 일정(시작월 순
+                        정렬) 순서로 한 장에 인쇄됩니다.
                     </p>
                 </div>
             )}
@@ -2786,7 +3098,7 @@ const ReportPreviewModal = ({
     const [attendeeEditId, setAttendeeEditId] = useState(null);
     const [attendeeSaving, setAttendeeSaving] = useState(false);
     const [attendeeError, setAttendeeError] = useState('');
-    // 계획서(안 A) + 서명 인라인 편집 칸 — 기본 펼침
+    // 계획서(1안) + 서명 인라인 편집 칸 — 기본 펼침
     const [planEditorOpen, setPlanEditorOpen] = useState(true);
     const planEditorRef = useRef(null);
     const copyTimerRef = useRef(null);
@@ -3225,7 +3537,7 @@ const ReportPreviewModal = ({
                   ? `사진 없는 강습 ${skippedLectureCount}건은 건너뛰었습니다 — 옵션을 끄면 빈 칸으로 출력됩니다`
                   : ''
             : tab === 'report'
-              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 위 「계획서 편집」에서 연중 공통·특별 일정·서명 변경`
+              ? `${model.monthGroups.reduce((sum, g) => sum + g.rows.length, 0)}건의 강습 · ${model.year}년 · 참석자 칸의 ✎로 명단 편집, 위 「계획서 편집」에서 연중 교육 개요·특별 일정·서명 변경`
               : tab === 'roster' && !rosterLocked
                 ? `구성원 ${normalizedRoster.members.length}명 · 변경·신규 ${
                       normalizedRoster.changes.filter((c) => CHANGE_ROWS_OF(c).length > 0).length
