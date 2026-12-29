@@ -15,6 +15,28 @@ export const DEFAULT_HERITAGE_TITLE = '가 곡';
 // 구성원 구분 — 보유자·전승교육사·전수장학생에 더해 이수자·전수자까지 (해가 바뀌며 전수장학생 → 전수자로 바뀌는 경우 등)
 export const MEMBER_ROLES = ['보유자', '전승교육사', '전수장학생', '이수자', '전수자'];
 export const CHANGE_TYPES = ['신규', '변경', '해지'];
+// 은행명 입력 제안 (직접 입력도 그대로 가능 — <input list>)
+export const BANK_NAMES = [
+    '국민은행',
+    '신한은행',
+    '우리은행',
+    '하나은행',
+    'NH농협',
+    '기업은행',
+    '카카오뱅크',
+    '토스뱅크',
+    '케이뱅크',
+    '우체국',
+    '새마을금고',
+    '신협',
+    '수협',
+    '대구은행',
+    '부산은행',
+    '광주은행',
+    '전북은행',
+    '경남은행',
+    '제주은행',
+];
 
 export const defaultTargetYear = () => new Date().getFullYear() + 1;
 

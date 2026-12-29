@@ -31,6 +31,7 @@ import {
     resolvePartTitles,
 } from '../utils/reportSettings';
 import {
+    BANK_NAMES,
     CHANGE_TYPES,
     MEMBER_ROLES,
     createChange,
@@ -60,6 +61,7 @@ import PhotoCropModal from './PhotoCropModal';
 import RosterVaultPanel from './RosterVaultPanel';
 import AuthAccessPanel from './AuthAccessPanel';
 import SignatureSettingsSection from './SignatureSettingsSection';
+import PostcodeSearchModal from './PostcodeSearchModal';
 import {
     FACE_MODEL_LOAD_ERROR,
     FACE_NOT_FOUND_ERROR,
@@ -74,81 +76,7 @@ import {
     removeFaceProfile,
 } from '../utils/faceTools';
 
-// 주소 검색 — 카카오(다음) 우편번호 서비스. API 키 없이 공식 스크립트를 「주소 검색」을 누를 때만
-// 한 번 내려받는다(lazy load). 모바일 PWA·인앱 브라우저에서 팝업이 막히지 않도록 open() 대신
-// embed() 로 설정 화면 위의 자체 오버레이 안에 검색창을 끼워 넣는다.
-//   · 공식 안내(2026-12): t1.daumcdn.net 주소는 2026년 12월 말 종료 예정 → t1.kakaocdn.net 을 먼저 쓰고,
-//     실패하면 예전 주소로 한 번 더 시도한다.
-const POSTCODE_SCRIPT_URLS = [
-    'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js',
-    'https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js',
-];
-let postcodeScriptPromise = null;
-const loadPostcodeScriptFrom = (url) =>
-    new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = url;
-        script.async = true;
-        script.onload = () => {
-            if (window.daum && window.daum.Postcode) resolve();
-            else reject(new Error('postcode unavailable'));
-        };
-        script.onerror = () => {
-            if (script.parentNode) script.parentNode.removeChild(script);
-            reject(new Error('postcode load failed'));
-        };
-        document.head.appendChild(script);
-    });
-const loadPostcodeScript = () => {
-    if (typeof window !== 'undefined' && window.daum && window.daum.Postcode) return Promise.resolve();
-    if (postcodeScriptPromise) return postcodeScriptPromise;
-    postcodeScriptPromise = POSTCODE_SCRIPT_URLS.reduce(
-        (chain, url) => chain.catch(() => loadPostcodeScriptFrom(url)),
-        Promise.reject(new Error('postcode pending'))
-    ).catch((err) => {
-        postcodeScriptPromise = null;
-        throw err;
-    });
-    return postcodeScriptPromise;
-};
-
-// 다음 우편번호 검색 결과 → 주소 입력란에 넣을 문자열
-//   도로명(또는 지번) 주소 + 참고항목(동·건물명, 도로명일 때만). 동·호수 등 상세주소는 사용자가 이어 적는다.
-const formatPostcodeAddress = (data) => {
-    if (!data) return '';
-    const isRoad = data.userSelectedType === 'R';
-    const base = String((isRoad ? data.roadAddress : data.jibunAddress || data.roadAddress) || '').trim();
-    let extra = '';
-    if (isRoad) {
-        if (data.bname && /[동로가]$/.test(data.bname)) extra += data.bname;
-        if (data.buildingName && data.apartment === 'Y') extra += (extra ? ' ' : '') + data.buildingName;
-        if (extra) extra = ` (${extra})`;
-    }
-    return `${base}${extra}`.trim();
-};
-
-// 은행명 입력 제안 (직접 입력도 그대로 가능 — <input list>)
-const BANK_NAMES = [
-    '국민은행',
-    '신한은행',
-    '우리은행',
-    '하나은행',
-    'NH농협',
-    '기업은행',
-    '카카오뱅크',
-    '토스뱅크',
-    '케이뱅크',
-    '우체국',
-    '새마을금고',
-    '신협',
-    '수협',
-    '대구은행',
-    '부산은행',
-    '광주은행',
-    '전북은행',
-    '경남은행',
-    '제주은행',
-];
+// 은행명 입력 제안 목록(BANK_NAMES)은 rosterStorage.js 에서 함께 쓴다 — <input list>
 const BANK_LIST_ID = 'hanjayee-bank-list';
 
 // 「미리보기」의 자동 점검 칩에서 설정으로 들어올 때 스크롤할 영역
@@ -213,12 +141,8 @@ const SettingsModal = ({
 
     // 주소 검색(다음 우편번호) — 어느 입력란을 채울지 { kind: 'member' | 'change', id }
     const [postcodeTarget, setPostcodeTarget] = useState(null);
-    const [postcodeReady, setPostcodeReady] = useState(false);
-    const [postcodeError, setPostcodeError] = useState('');
     const [postcodeFocusKey, setPostcodeFocusKey] = useState(null);
-    const postcodeEmbedRef = useRef(null);
-    const postcodeApplyRef = useRef(null);
-    postcodeApplyRef.current = (kind, id, address) => {
+    const applyPostcodeAddress = (kind, id, address) => {
         if (kind === 'member') updateMember(id, { address });
         else updateChange(id, { address });
         setPostcodeFocusKey(`${kind}:${id}`);
@@ -241,44 +165,9 @@ const SettingsModal = ({
     }, [postcodeFocusKey]);
 
     const openPostcode = (kind, id) => {
-        setPostcodeError('');
-        setPostcodeReady(false);
         setPostcodeTarget({ kind, id });
     };
     const closePostcode = () => setPostcodeTarget(null);
-
-    useEffect(() => {
-        if (!postcodeTarget) return undefined;
-        let cancelled = false;
-        const { kind, id } = postcodeTarget;
-        loadPostcodeScript()
-            .then(() => {
-                if (cancelled || !postcodeEmbedRef.current || !window.daum || !window.daum.Postcode) return;
-                const box = postcodeEmbedRef.current;
-                const rect = box.getBoundingClientRect();
-                box.innerHTML = '';
-                new window.daum.Postcode({
-                    // embed 는 기본 500×500 고정 크기라 그대로 두면 390px 휴대폰 화면 밖으로 나간다 —
-                    // 지금 보이는 칸의 크기에 맞춰 준다
-                    width: Math.max(280, Math.round(rect.width || 320)),
-                    height: Math.max(280, Math.round(rect.height || 480)),
-                    oncomplete: (data) => {
-                        const address = formatPostcodeAddress(data);
-                        if (address && postcodeApplyRef.current) postcodeApplyRef.current(kind, id, address);
-                        setPostcodeTarget(null);
-                    },
-                }).embed(box);
-                setPostcodeReady(true);
-            })
-            .catch(() => {
-                if (!cancelled) {
-                    setPostcodeError('주소 검색을 불러오지 못했어요. 인터넷 연결을 확인하시거나 주소를 직접 입력해 주세요.');
-                }
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [postcodeTarget]);
 
     const handleRosterExport = () => {
         try {
@@ -2034,54 +1923,10 @@ const SettingsModal = ({
 
         {/* 주소 검색 창 — Daum 우편번호 서비스를 모달 안에 끼워 넣는다(embed, 팝업 차단 없음) */}
         {postcodeTarget && (
-            <div
-                data-postcode-modal
-                className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-sm p-0 sm:p-3"
-                onClick={closePostcode}
-            >
-                <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="주소 검색"
-                    className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col overflow-hidden"
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 shrink-0">
-                        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800">
-                            <Search size={15} className="text-amber-600" strokeWidth={2.2} /> 주소 검색
-                        </h3>
-                        <button
-                            type="button"
-                            data-postcode-close
-                            onClick={closePostcode}
-                            aria-label="주소 검색 닫기"
-                            className="p-1.5 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600 transition-colors"
-                        >
-                            <X size={18} />
-                        </button>
-                    </div>
-                    <div className="relative w-full h-[64dvh] sm:h-[460px] bg-white">
-                        <div ref={postcodeEmbedRef} data-postcode-embed className="absolute inset-0" />
-                        {!postcodeReady && !postcodeError && (
-                            <p className="absolute inset-0 flex items-center justify-center text-xs text-slate-400 pointer-events-none">
-                                주소 검색을 불러오는 중...
-                            </p>
-                        )}
-                        {postcodeError && (
-                            <p
-                                role="alert"
-                                data-postcode-error
-                                className="absolute inset-0 flex items-center justify-center px-6 text-center text-xs font-medium text-red-500"
-                            >
-                                {postcodeError}
-                            </p>
-                        )}
-                    </div>
-                    <p className="px-4 py-2.5 text-[11px] leading-relaxed text-slate-400 shrink-0 border-t border-slate-100">
-                        주소를 고르면 입력란에 채워집니다. 동·호수는 그 뒤에 이어서 적어 주세요.
-                    </p>
-                </div>
-            </div>
+            <PostcodeSearchModal
+                onSelect={(address) => applyPostcodeAddress(postcodeTarget.kind, postcodeTarget.id, address)}
+                onClose={closePostcode}
+            />
         )}
         </>
     );
