@@ -65,7 +65,7 @@ const FOCUS_SELECTORS = {
 
 // 「문서 작성」 모달에서 바로 여는 편집 탭 — 설정의 「문서 작성 탭에서 바로 편집」 카드 버튼
 const DOC_TABS = [
-    { key: 'report', label: '실적·계획', note: '계획서(연중 공통·특별 일정)·서명' },
+    { key: 'report', label: '실적·계획', note: '계획서(연중 교육 개요·특별 일정)·서명' },
     { key: 'photos', label: '사진 통합', note: '전승사진·캡션' },
     { key: 'roster', label: '명단·변경', note: '구성원·변경 명단' },
 ];
@@ -413,7 +413,7 @@ const SettingsModal = ({
                             ))}
                         </div>
                         <p className="mt-1.5 text-[10.5px] leading-relaxed text-[#8393A2]">
-                            실적·계획 — {nextPlanYear}년 계획서(연중 공통·특별 일정)·서명 · 사진 통합 — 전승사진 ·
+                            실적·계획 — {nextPlanYear}년 계획서(연중 교육 개요·특별 일정)·서명 · 사진 통합 — 전승사진 ·
                             명단·변경 — 구성원·변경 명단
                         </p>
                     </section>
